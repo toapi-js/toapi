@@ -36,7 +36,8 @@ pub(crate) fn now_ms() -> u64 {
 /// A response with tags or a TTL is also stored in the server's
 /// [`Cache`](crate::Cache), under the request's URL, until its TTL (or the
 /// API's default TTL) runs out or one of its tags is invalidated. A response
-/// with neither, e.g. one that depends on who asks, is never stored.
+/// with neither is never stored, and neither is the response of a handler
+/// that reads [`Auth`](crate::Auth), since it may depend on who asks.
 ///
 /// ```ignore
 /// Ok(Cached::new(user).tags([format!("user:{id}"), "users".into()]).ttl(Duration::from_secs(60)))

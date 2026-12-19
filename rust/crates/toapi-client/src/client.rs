@@ -29,6 +29,9 @@ use crate::{
 const DEFAULT_MIN_TTL: Duration = Duration::from_millis(100);
 /// Default of [`ClientBuilder::max_overdue_ttl`], as in the TypeScript client.
 const DEFAULT_MAX_OVERDUE_TTL: Duration = Duration::from_millis(1000);
+/// Default of [`ClientBuilder::invalidation_stream_timeout`]: three of the
+/// server's default 10s keepalives.
+const DEFAULT_INVALIDATION_STREAM_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A response type the cache can hold.
 pub(crate) trait Cacheable: DeserializeOwned + Send + Sync + 'static {}
@@ -234,6 +237,7 @@ pub struct ClientBuilder {
     base_url: String,
     http: Option<reqwest::Client>,
     invalidation_stream: bool,
+    invalidation_stream_timeout: Duration,
     min_ttl: Duration,
     max_overdue_ttl: Duration,
 }
@@ -253,6 +257,15 @@ impl ClientBuilder {
     /// cache.
     pub fn invalidation_stream(mut self, enabled: bool) -> Self {
         self.invalidation_stream = enabled;
+        self
+    }
+
+    /// How long the invalidation stream may stay silent before the client
+    /// considers the connection dead and reconnects. The server sends a
+    /// keepalive line every 10s by default, so this should be a few of the
+    /// server's keepalive intervals. Defaults to 30s.
+    pub fn invalidation_stream_timeout(mut self, timeout: Duration) -> Self {
+        self.invalidation_stream_timeout = timeout;
         self
     }
 
@@ -301,6 +314,7 @@ impl ClientBuilder {
                 Arc::downgrade(&inner),
                 http,
                 format!("{base_url}{INVALIDATIONS_ROUTE}"),
+                self.invalidation_stream_timeout,
             ));
             rt::spawn(async move {
                 let _ = listener.await;
@@ -332,6 +346,7 @@ impl Client {
             base_url: base_url.into(),
             http: None,
             invalidation_stream: true,
+            invalidation_stream_timeout: DEFAULT_INVALIDATION_STREAM_TIMEOUT,
             min_ttl: DEFAULT_MIN_TTL,
             max_overdue_ttl: DEFAULT_MAX_OVERDUE_TTL,
         }

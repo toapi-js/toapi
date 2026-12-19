@@ -69,6 +69,11 @@ async fn me(Auth(User(name)): Auth<User>) -> Cached<String> {
     Cached::new(name)
 }
 
+async fn me_tagged(State(calls): State<Calls>, Auth(User(name)): Auth<User>) -> Cached<String> {
+    calls.next();
+    Cached::new(name).tags(["me"])
+}
+
 async fn bump() -> Invalidates<()> {
     Invalidates::new(()).tags(["counter"])
 }
@@ -82,6 +87,7 @@ fn router(calls: Calls) -> Router {
         .route("/failing", get(public, failing))
         .route("/private", get(signed_in, tagged))
         .route("/me", get(signed_in, me))
+        .route("/me/tagged", get(signed_in, me_tagged))
         .into_router()
         .with_state(calls)
 }
@@ -200,6 +206,19 @@ async fn handlers_read_the_authorize_result() {
     let router = router(Calls::default());
     let reply = send(&router, "GET", "/me", Some("alice")).await;
     assert_eq!(reply.body, "\"alice\"");
+}
+
+#[tokio::test]
+async fn responses_of_handlers_reading_auth_are_never_cached() {
+    let calls = Calls::default();
+    let router = router(calls.clone());
+    let alice = send(&router, "GET", "/me/tagged", Some("alice")).await;
+    let bob = send(&router, "GET", "/me/tagged", Some("bob")).await;
+    assert_eq!(alice.body, "\"alice\"");
+    assert_eq!(bob.body, "\"bob\"");
+    assert_eq!(calls.count(), 2);
+    // the tags still reach the client
+    assert_eq!(bob.headers["x-tapi-tags"], "me");
 }
 
 #[test]

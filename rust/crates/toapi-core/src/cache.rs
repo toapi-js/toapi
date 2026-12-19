@@ -45,7 +45,7 @@ pub enum Lookup {
 ///
 /// GET responses that set tags or a TTL are stored under their URL and
 /// served from the cache to every request that passes the route's
-/// `authorize`. Invalidating tags deletes the entries carrying them and
+/// `authorize`, unless their handler reads `Auth<A>`. Invalidating tags deletes the entries carrying them and
 /// hands the tags to the subscribers, the invalidation streams.
 ///
 /// `toapi_server::PubSub`, the default, caches nothing and only passes

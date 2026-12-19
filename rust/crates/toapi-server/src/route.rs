@@ -26,15 +26,16 @@ pub(crate) struct ServerContext {
 /// Serves one route method, like the TypeScript request handler:
 ///
 /// 1. `authorize`; on `Err` its response is returned and nothing else runs
-/// 2. for queries, the cache: a stored response is returned as is
+/// 2. if `cached` (queries whose handler doesn't read `Auth<A>`), the cache:
+///    a stored response is returned as is
 /// 3. the handler
-/// 4. for queries, a successful response that set tags or a TTL is stored
+/// 4. if `cached`, a successful response that set tags or a TTL is stored
 pub(crate) async fn serve<Au, AuArgs, H, T, S>(
     authorize: Au,
     handler: H,
     state: S,
     req: Request,
-    query: bool,
+    cached: bool,
 ) -> Response
 where
     Au: Authorize<AuArgs, S>,
@@ -56,7 +57,7 @@ where
     };
     parts.extensions.insert(Authorized(auth));
 
-    let lookup = if query {
+    let lookup = if cached {
         let key = cache_key(&parts);
         match context.cache.get(&key).await {
             Lookup::Hit(entry) => return cached_response(entry),

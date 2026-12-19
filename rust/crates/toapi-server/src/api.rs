@@ -98,13 +98,18 @@ macro_rules! method_fns {
                         !self.operations.iter().any(|op| op.method == Method::$method),
                         concat!("route already has a ", stringify!($method), " handler"),
                     );
+                    let document = document::<Au, AuArgs, H, A, $kind, S>;
+                    // a response that depends on who asks must not be served
+                    // to anyone else, so handlers reading `Auth<A>` skip the
+                    // server cache, like `authUsed` in the TypeScript server
+                    let cached = $query && document(&mut Generators::new()).auth.is_none();
                     let route = move |State(state): State<S>, req: Request| {
-                        serve::<Au, AuArgs, H, T, S>(authorize.clone(), handler.clone(), state, req, $query)
+                        serve::<Au, AuArgs, H, T, S>(authorize.clone(), handler.clone(), state, req, cached)
                     };
                     self.router = self.router.$name(route);
                     self.operations.push(Operation {
                         method: Method::$method,
-                        document: document::<Au, AuArgs, H, A, $kind, S>,
+                        document,
                         auth: (TypeId::of::<Au::Auth>(), type_name::<Au::Auth>()),
                     });
                     self

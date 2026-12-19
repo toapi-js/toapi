@@ -1,6 +1,9 @@
 use std::{collections::HashSet, sync::Weak, time::Duration};
 
-use futures::StreamExt;
+use futures::{
+    StreamExt,
+    future::{Either, select},
+};
 
 use crate::{client::Inner, rt};
 
@@ -10,7 +13,16 @@ use crate::{client::Inner, rt};
 ///
 /// Every (re)connect drops the whole cache, since invalidations may have been
 /// missed while disconnected.
-pub(crate) async fn listen(inner: Weak<Inner>, http: reqwest::Client, url: String) {
+///
+/// The server sends a keepalive line every few seconds, so a connection that
+/// stays silent for `timeout` is considered dead and reconnected; otherwise a
+/// connection that dropped without closing would hang forever.
+pub(crate) async fn listen(
+    inner: Weak<Inner>,
+    http: reqwest::Client,
+    url: String,
+    timeout: Duration,
+) {
     let mut retry: i32 = 0;
     loop {
         match rt::with_credentials(http.get(&url)).send().await {
@@ -24,7 +36,13 @@ pub(crate) async fn listen(inner: Weak<Inner>, http: reqwest::Client, url: Strin
                 }
                 let mut body = res.bytes_stream();
                 let mut buffer = Vec::new();
-                while let Some(Ok(chunk)) = body.next().await {
+                loop {
+                    let next = select(body.next(), Box::pin(rt::sleep(timeout))).await;
+                    let chunk = match next {
+                        Either::Left((Some(Ok(chunk)), _)) => chunk,
+                        // closed, failed or silent for too long
+                        _ => break,
+                    };
                     let Some(inner) = inner.upgrade() else { return };
                     buffer.extend_from_slice(&chunk);
                     while let Some(end) = buffer.iter().position(|b| *b == b'\n') {

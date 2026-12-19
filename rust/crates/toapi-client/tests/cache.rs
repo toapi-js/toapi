@@ -227,3 +227,30 @@ async fn min_ttl_is_configurable() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(client.call(GetFailing).await.is_err());
 }
+
+#[tokio::test]
+async fn reconnects_a_silent_invalidation_stream() {
+    // an invalidation stream that sends one keepalive, then nothing, like a
+    // connection that died without closing
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counted = connections.clone();
+    let router = Router::new().route(
+        "/__tapi/invalidations",
+        get(move || async move {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let body = futures::stream::once(async { Ok::<_, std::convert::Infallible>("\n") })
+                .chain(futures::stream::pending());
+            axum::body::Body::from_stream(body)
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let _client = Client::builder(format!("http://{addr}"))
+        .invalidation_stream_timeout(Duration::from_millis(100))
+        .build();
+    // timeout, then the first reconnect delay of 0.5s
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(connections.load(Ordering::SeqCst) >= 2);
+}
