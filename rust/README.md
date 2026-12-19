@@ -90,8 +90,11 @@ server:
 - A GET request runs `authorize`, then looks up its URL in the cache, then
   runs the handler on a miss. A successful `Cached<T>` that set tags or a TTL
   is stored until its TTL (or `.default_ttl(..)`, 14 days by default) runs out
-  or one of its tags is invalidated. Responses without tags or a TTL, e.g.
-  ones that depend on who asks, are never stored.
+  or one of its tags is invalidated. Responses without tags or a TTL are
+  never stored.
+- Handlers that read `Auth<A>` skip the cache: their response may depend on
+  who asks, so it is never stored or served to anyone else (like `authUsed`
+  in the TypeScript server).
 - Every request that passes `authorize` gets the cached response for a URL.
 - A successful `Invalidates<T>` deletes the entries carrying its tags before
   the response goes out, then sends the tags to the invalidation streams. A
@@ -179,7 +182,9 @@ let mut live = api.users.id(123).get().watch();             // Stream<Item = Res
   `max_overdue_ttl` (1s by default). Both are set on the client builder, like
   `minTTL` and `maxOverdueTTL` in the TypeScript client:
   `Client::builder(url).min_ttl(Duration::from_millis(500)).build()`.
-- When the invalidation stream reconnects, the whole cache is dropped.
+- When the invalidation stream reconnects, the whole cache is dropped. A
+  stream that sends nothing, not even a keepalive, for
+  `invalidation_stream_timeout` (30s by default) is reconnected.
 
 ### Generated names
 

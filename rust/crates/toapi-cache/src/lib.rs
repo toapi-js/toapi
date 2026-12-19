@@ -8,7 +8,10 @@
 use std::{
     collections::HashSet,
     future::ready,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering, fence},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,18 +19,37 @@ use dashmap::DashMap;
 use toapi_core::{BoxFuture, Cache, CacheEntry, Invalidation, Lookup};
 use tokio::sync::broadcast;
 
+/// How often tags invalidated long ago are forgotten. A response whose
+/// lookup is older than the previous pruning isn't stored (see `set`), so
+/// handlers can take up to this long and still have their responses cached.
+const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+
 struct Stored {
     entry: CacheEntry,
     expires: Instant,
 }
 
+/// When `invalidated_at` was last pruned.
+struct Pruned {
+    at: Instant,
+    /// The generation at that time: the next pruning forgets the tags
+    /// invalidated at or before it.
+    generation: u64,
+}
+
 /// A [`Cache`] that keeps responses in memory, for a single server process.
 pub struct InMemoryCache {
     entries: DashMap<String, Stored>,
-    /// The generation at which each tag was last invalidated.
+    /// The generation at which each tag was last invalidated, since the
+    /// previous pruning.
     invalidated_at: DashMap<String, u64>,
     /// Incremented by every invalidation; lookups return it as their token.
     generation: AtomicU64,
+    /// Tags invalidated at or before this generation were forgotten, so
+    /// responses to lookups older than it can't be checked and aren't stored.
+    forgotten_up_to: AtomicU64,
+    pruned: Mutex<Pruned>,
+    prune_interval: Duration,
     /// Counts stores, to drop expired entries every now and then.
     stores: AtomicU64,
     sender: broadcast::Sender<Invalidation>,
@@ -45,9 +67,46 @@ impl InMemoryCache {
             entries: DashMap::new(),
             invalidated_at: DashMap::new(),
             generation: AtomicU64::new(0),
+            forgotten_up_to: AtomicU64::new(0),
+            pruned: Mutex::new(Pruned {
+                at: Instant::now(),
+                generation: 0,
+            }),
+            prune_interval: PRUNE_INTERVAL,
             stores: AtomicU64::new(0),
             sender: broadcast::channel(capacity).0,
         }
+    }
+
+    /// Whether a response to the lookup that returned `token` may be stale:
+    /// one of `tags` was invalidated since, or it's too old to tell.
+    fn is_stale(&self, tags: &[String], token: u64) -> bool {
+        token < self.forgotten_up_to.load(Ordering::SeqCst)
+            || tags.iter().any(|tag| {
+                self.invalidated_at
+                    .get(tag)
+                    .is_some_and(|generation| *generation > token)
+            })
+    }
+
+    /// Forgets the tags invalidated before the previous pruning, so
+    /// `invalidated_at` doesn't grow with every tag ever invalidated.
+    fn prune(&self) {
+        let Ok(mut pruned) = self.pruned.try_lock() else {
+            return;
+        };
+        if pruned.at.elapsed() < self.prune_interval {
+            return;
+        }
+        let cutoff = pruned.generation;
+        // first, so a concurrent `set` doesn't miss a tag being forgotten
+        self.forgotten_up_to.fetch_max(cutoff, Ordering::SeqCst);
+        self.invalidated_at
+            .retain(|_, generation| *generation > cutoff);
+        *pruned = Pruned {
+            at: Instant::now(),
+            generation: self.generation.load(Ordering::SeqCst),
+        };
     }
 }
 
@@ -82,19 +141,26 @@ impl Cache for InMemoryCache {
     }
 
     fn set(&self, key: String, entry: CacheEntry, ttl: Duration, token: u64) -> BoxFuture<'_, ()> {
-        let stale = entry.tags.iter().any(|tag| {
-            self.invalidated_at
-                .get(tag)
-                .is_some_and(|generation| *generation > token)
-        });
-        if !stale {
+        self.prune();
+        if !self.is_stale(&entry.tags, token) {
+            let tags = entry.tags.clone();
             self.entries.insert(
-                key,
+                key.clone(),
                 Stored {
                     entry,
                     expires: Instant::now() + ttl,
                 },
             );
+            // An invalidation may have run entirely between the check above
+            // and the insert, missing the entry. It records its tags before
+            // deleting entries, and this inserts before checking again, so
+            // one of the two sees the other.
+            fence(Ordering::SeqCst);
+            if self.is_stale(&tags, token) {
+                self.entries.remove_if(&key, |_, stored| {
+                    stored.entry.tags.iter().any(|tag| tags.contains(tag))
+                });
+            }
         }
         if self.stores.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
             let now = Instant::now();
@@ -108,6 +174,7 @@ impl Cache for InMemoryCache {
         for tag in &tags {
             self.invalidated_at.insert(tag.clone(), generation);
         }
+        fence(Ordering::SeqCst);
         let invalidated: HashSet<&String> = tags.iter().collect();
         self.entries.retain(|_, stored| {
             !stored
@@ -118,6 +185,7 @@ impl Cache for InMemoryCache {
         });
         // no receivers is fine: nobody is listening
         let _ = self.sender.send(Invalidation { tags, origin });
+        self.prune();
         Box::pin(ready(()))
     }
 
@@ -214,5 +282,42 @@ mod tests {
         assert!(matches!(cache.get("GET /users").await, Lookup::Hit(_)));
         tokio::time::sleep(Duration::from_millis(40)).await;
         assert!(matches!(cache.get("GET /users").await, Lookup::Miss(_)));
+    }
+
+    #[tokio::test]
+    async fn forgets_old_invalidations() {
+        let mut cache = InMemoryCache::new();
+        cache.prune_interval = Duration::ZERO;
+        let old = token(cache.get("GET /users").await);
+        cache.invalidate(vec!["user:1".into()], None).await;
+        cache.invalidate(vec!["user:2".into()], None).await;
+        // the first pruning remembers the generation, the second forgets
+        // the tags invalidated before it
+        cache.invalidate(vec!["user:3".into()], None).await;
+        assert!(cache.invalidated_at.len() < 3);
+
+        // a lookup from before the forgotten invalidations isn't stored,
+        // even for tags it can no longer check
+        cache
+            .set(
+                "GET /users/1".into(),
+                entry(&["user:1"]),
+                Duration::from_secs(60),
+                old,
+            )
+            .await;
+        assert!(matches!(cache.get("GET /users/1").await, Lookup::Miss(_)));
+
+        // a fresh lookup is
+        let fresh = token(cache.get("GET /users/1").await);
+        cache
+            .set(
+                "GET /users/1".into(),
+                entry(&["user:1"]),
+                Duration::from_secs(60),
+                fresh,
+            )
+            .await;
+        assert!(matches!(cache.get("GET /users/1").await, Lookup::Hit(_)));
     }
 }
