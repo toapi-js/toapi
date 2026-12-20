@@ -16,42 +16,32 @@ npm install @toapi/client
 ## Quick start
 
 ```ts
-import { createFetchClient } from "@toapi/client";
-import type { api } from "./api"; // the type of your server's defineApi(...)
-
-const client = createFetchClient<typeof api.routes>("https://example.com/api");
-
-// GET /users
-const users = await client.users.get();
-
-// GET /users?active=true
-const active = await client.users.get({ active: true });
-
-// POST /users
-await client.users.post({ name: "Alice" });
-
-// GET /users/123
-const user = await client.users["123"].get();
-
-// DELETE /users/123
-await client.users["123"].delete();
-```
-
-See [createFetchClient](/toapi/client/reference/create-fetch-client/) for the full reference.
-
-## Building the client from OpenAPI
-
-The client can also be built from the API's OpenAPI document, which works for Rust Toapi servers too. Path parameters are functions there, like in the Rust client:
-
-```ts
 import { createClient } from "@toapi/client";
 import openapi from "./openapi.json"; // written by @toapi/vite-plugin
 
 const api = createClient(openapi, "https://example.com/api");
+
+// GET /users
+const users = await api.users.get();
+
+// GET /users?limit=10
+const some = await api.users.get({ limit: 10 });
+
+// POST /users
+await api.users.post({ name: "Alice", role: "member" });
+
+// GET /users/123
 const user = await api.users.id(123).get();
+
+// DELETE /users/123
+await api.users.id(123).delete();
 ```
 
-See [createClient](/toapi/client/reference/create-client/).
+Path parameters are functions named after the parameter, like in the Rust client. The client works with TypeScript and Rust Toapi servers alike. See [createClient](/toapi/client/reference/create-client/) for where the document and its types come from.
+
+:::caution[Deprecated]
+`createFetchClient<typeof api.routes>(url)`, which takes its types from the server's TypeScript types and path parameters as `client.users["123"]`, is deprecated since Toapi 2.0. The rest of this page describes behavior both clients share; its route table shows the deprecated syntax. See [createFetchClient](/toapi/client/reference/create-fetch-client/).
+:::
 
 ## How routes map to methods
 

@@ -3,6 +3,10 @@ title: "createFetchClient"
 description: "Create a type-safe fetch client for a Toapi server: a proxy mirroring your API with caching, revalidation, and subscriptions."
 ---
 
+:::caution[Deprecated]
+`createFetchClient` is deprecated since Toapi 2.0. Use [`createClient`](/toapi/client/reference/create-client/), which builds the client from the API's OpenAPI document, works with Rust servers too, and takes path parameters as functions (`client.users.id(123)` instead of `client.users["123"]`).
+:::
+
 The `createFetchClient` function creates a type-safe client for your API to be used in browser (or any `fetch`-capable) environments. It uses a `Proxy` to dynamically build request URLs based on the property access path, matching the structure defined in `defineApi`.
 
 ## Usage

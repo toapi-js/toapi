@@ -1,11 +1,13 @@
 ---
-"@toapi/client": minor
-"@toapi/server": minor
-"@toapi/common": minor
+"@toapi/client": major
+"@toapi/server": major
+"@toapi/common": major
 "@toapi/vite-plugin": minor
 ---
 
-Build the client from the API's OpenAPI document, like the Rust client, so TypeScript and Rust clients and servers work with each other.
+Toapi 2.0: build the client from the API's OpenAPI document, like the Rust client, so TypeScript and Rust clients and servers work with each other.
+
+- `createFetchClient` and its `client.users["123"]` syntax are deprecated in favor of `createClient(openapi, url)` with `client.users.id(123)`.
 
 - `@toapi/client`: `createClient(openapi, url)` builds the client from an OpenAPI document. Path parameters are functions (`api.users.id(1).get()`). Its types come from `openapi.d.json.ts`, which `toapi-client types openapi.json` (or `writeTypes` from `@toapi/client/codegen`) generates. A new `signal` option stops the invalidation stream, and the client listens to it outside the browser when `invalidationsUrl` is set.
 - `@toapi/vite-plugin`: the dev server writes `openapi.json` and `openapi.d.json.ts` whenever the API reloads (`openapi` option).

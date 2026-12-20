@@ -13,29 +13,14 @@ npm install @toapi/client
 ## Quick start
 
 ```ts
-import { createFetchClient } from "@toapi/client";
-import type { api } from "./api"; // the type of your server's defineApi(...)
-
-const client = createFetchClient<typeof api.routes>("https://example.com/api");
-
-const users = await client.users.get();
-await client.users.post({ name: "Alice" });
-const user = await client.users["123"].get();
-```
-
-## Building the client from OpenAPI
-
-`createClient` builds the client from the API's OpenAPI document instead, so it
-works for Rust Toapi servers too. Path parameters are functions, like in the
-Rust client:
-
-```ts
 import { createClient } from "@toapi/client";
-import openapi from "./openapi.json";
+import openapi from "./openapi.json"; // written by @toapi/vite-plugin, or by a Rust Toapi server
 
 const api = createClient(openapi, "https://example.com/api");
+
+const users = await api.users.get();
+await api.users.post({ name: "Alice", role: "member" });
 const user = await api.users.id(123).get();
-await api.users.id(123).put({ name: "Ada", role: "member" });
 ```
 
 The types come from `openapi.d.json.ts` next to the document (with
@@ -45,3 +30,9 @@ The types come from `openapi.d.json.ts` next to the document (with
 ```bash
 npx toapi-client types openapi.json
 ```
+
+## Deprecated: `createFetchClient`
+
+`createFetchClient<typeof api.routes>(url)`, which takes its types from the
+server's TypeScript types and path parameters as `client.users["123"]`, still
+works but is deprecated and will be removed in a future major version.

@@ -17,6 +17,7 @@ type Rest<
   Segment extends string,
 > = Path extends `/${Segment}/${infer Rest}` ? `/${Rest}` : never;
 
+/** @deprecated the type of the deprecated `createFetchClient`; use `OpenAPIClient` */
 export type Client<Routes extends Record<BasePath, MaybePromise<BaseRoute>>> = {
   [
     segment in Segment<keyof Routes> as segment extends `:${string}`

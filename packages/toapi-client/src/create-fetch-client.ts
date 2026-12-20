@@ -134,6 +134,13 @@ export function createRuntime(
   return { load, mutate, revalidate };
 }
 
+/**
+ * @deprecated Build the client from the API's OpenAPI document with
+ * `createClient(openapi, apiUrl)` instead, which works for Rust servers too
+ * and takes path parameters as functions (`client.users.id(123)` instead of
+ * `client.users["123"]`). `createFetchClient` will be removed in a future
+ * major version.
+ */
 export function createFetchClient<
   Routes extends Record<BasePath, MaybePromise<BaseRoute>>,
 >(apiUrl: string, options: Options = {}) {
