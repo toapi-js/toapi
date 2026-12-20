@@ -110,12 +110,26 @@ Bun.serve({
 
 To consume your API, create the typed client.
 
+Without Vite, generate `openapi.json` and its types with a small script whenever the API changes (see [createClient](/toapi/client/reference/create-client/#without-vite)):
+
+```ts
+// scripts/openapi.ts — run with `node scripts/openapi.ts`
+import { writeFile } from "node:fs/promises";
+import { generateTypes } from "@toapi/client/codegen";
+import { generateOpenAPISchema } from "@toapi/server";
+import { api } from "../src/api";
+
+const document = await generateOpenAPISchema(api);
+await writeFile("openapi.json", JSON.stringify(document, null, 2) + "\n");
+await writeFile("openapi.d.json.ts", generateTypes(document));
+```
+
 ```ts
 // src/client.ts
-import { createFetchClient } from "@toapi/client";
-import type { api } from "./api";
+import { createClient } from "@toapi/client";
+import openapi from "../openapi.json";
 
-export const client = createFetchClient<typeof api.routes>("http://localhost:3000/api");
+export const client = createClient(openapi, "http://localhost:3000/api");
 ```
 
 ## 4. Add a route

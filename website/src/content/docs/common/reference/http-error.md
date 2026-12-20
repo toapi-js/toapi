@@ -74,7 +74,7 @@ The optional data object provided in the constructor.
 
 When using `createRequestHandler`, uncaught `HttpError`s are automatically caught and converted into a proper JSON response with the specified status code.
 
-If you are using the `createFetchClient` on the client side, these errors will result in the promise rejecting. You can catch them and inspect the status and data.
+If you are using `createClient` on the client side, these errors will result in the promise rejecting. You can catch them and inspect the status and data.
 
 ```ts
 try {

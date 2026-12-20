@@ -47,6 +47,15 @@ export async function generateOpenAPISchema(
       const schema = handler.schema;
       const parameters = [
         ...parameterList("path", schema.params),
+        // path parameters without a schema are strings
+        ...pathParamNames(path)
+          .filter((name) => !schema.params || !(name in schema.params))
+          .map((name) => ({
+            name,
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          })),
         ...parameterList("query", schema.query),
       ];
       item[method.toLowerCase()] = {
@@ -60,12 +69,15 @@ export async function generateOpenAPISchema(
             }
           : {}),
         responses: {
-          "200": {
-            description: "OK",
-            content: {
-              "application/json": { schema: schema.response ?? z.any() },
-            },
-          },
+          "200": isVoid(schema.response)
+            ? // `TResponse.void()`: no content
+              { description: "OK" }
+            : {
+                description: "OK",
+                content: {
+                  "application/json": { schema: schema.response ?? z.any() },
+                },
+              },
         },
       };
     }
@@ -101,6 +113,15 @@ function parameterList(
       schema: jsonSchema,
     };
   });
+}
+
+function isVoid(schema: z.ZodType | undefined) {
+  const type = (schema as any)?._zod?.def?.type;
+  return type === "void" || type === "undefined";
+}
+
+function pathParamNames(path: string) {
+  return Array.from(path.matchAll(/[:*](\w+)/g), (match) => match[1]!);
 }
 
 export function transformPath(path: string) {

@@ -1,25 +1,26 @@
 import { HttpError, TResponse } from "@toapi/common";
 import { createRequestHandler, defineApi, defineHandler } from "@toapi/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { mockLogger, type api } from "./api.mock.js";
-import { createFetchClient } from "./create-fetch-client.js";
+import { mockLogger } from "./api.mock.js";
+import { createClient } from "./create-client.js";
+import { openapi, openapiOf } from "./test-client.mock.js";
 import { requestHandler } from "./request-handler.mock.js";
 
-describe("createFetchClient", () => {
+describe("client runtime", () => {
   const fetch = vi.fn((url: string, init: RequestInit) => {
     return requestHandler(new Request(url, init));
   });
   const logger = {
     error: vi.fn(),
   };
-  let client = createFetchClient<typeof api.routes>("https://example.com/api", {
+  let client = createClient(openapi, "https://example.com/api", {
     fetch,
     logger,
   });
 
   beforeEach(() => {
     fetch.mockClear();
-    client = createFetchClient<typeof api.routes>("https://example.com/api", {
+    client = createClient(openapi, "https://example.com/api", {
       fetch,
       logger,
     });
@@ -37,7 +38,7 @@ describe("createFetchClient", () => {
   });
 
   test("get book", async () => {
-    const response = await client.books[1]!.get({ test: "asdf" });
+    const response = await client.books.id(1).get({ test: "asdf" });
     expect(fetch).toHaveBeenCalledWith(
       "https://example.com/api/books/1?test=asdf",
       {
@@ -81,7 +82,7 @@ describe("createFetchClient", () => {
 
   test("tag-based revalidation", async () => {
     const cb = vi.fn();
-    const promise = client.movies[1]!.get({ test: "asdf" });
+    const promise = client.movies.id(1).get({ test: "asdf" });
     promise.subscribe(cb);
     const data = await promise;
     expect(data.id).toEqual("1");
@@ -91,9 +92,9 @@ describe("createFetchClient", () => {
   });
 
   test("wildcard route", async () => {
-    const response = await client.files["documents/report.pdf"]!.get();
+    const response = await client.files.path("documents/report.pdf").get();
     expect(fetch).toHaveBeenCalledWith(
-      "https://example.com/api/files/documents/report.pdf",
+      "https://example.com/api/files/documents%2Freport.pdf",
       {
         method: "GET",
       },
@@ -131,10 +132,10 @@ describe("createFetchClient", () => {
   test("TTL-based revalidation fires after TTL, not immediately", async () => {
     vi.useFakeTimers();
     // A fresh client with no jitter so timing is deterministic
-    const ttlClient = createFetchClient<typeof api.routes>(
-      "https://example.com/api",
-      { fetch, maxOverdueTTL: 0 },
-    );
+    const ttlClient = createClient(openapi, "https://example.com/api", {
+      fetch,
+      maxOverdueTTL: 0,
+    });
     try {
       const ttlSeconds = 60;
 
@@ -161,12 +162,6 @@ describe("createFetchClient", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  test("Symbol.toPrimitive", async () => {
-    expect((client.method as any)[Symbol.toPrimitive]()).toBe(
-      "[TApi Route https://example.com/api/method]",
-    );
   });
 
   test("Stream", async () => {
@@ -211,15 +206,12 @@ describe("createFetchClient", () => {
     // The new Cache stores a `logger`-derived errorLog field but never calls
     // it, so this currently fails — background GET failures go unlogged.
     const logClientError = vi.fn();
-    const flakyClient = createFetchClient<typeof api.routes>(
-      "https://example.com/api",
-      {
-        fetch: vi.fn(async () => {
-          throw new Error("network down");
-        }),
-        logger: { error: logClientError },
-      },
-    );
+    const flakyClient = createClient(openapi, "https://example.com/api", {
+      fetch: vi.fn(async () => {
+        throw new Error("network down");
+      }),
+      logger: { error: logClientError },
+    });
 
     await expect(flakyClient.books.get()).rejects.toThrow("network down");
 
@@ -249,7 +241,7 @@ describe("createFetchClient", () => {
 
     const logClientError = vi.fn();
 
-    const client = createFetchClient<typeof api.routes>("http://test/api", {
+    const client = createClient(await openapiOf(api), "http://test/api", {
       fetch: async (url, init) => {
         return handler(new Request(url, init));
       },
@@ -308,7 +300,7 @@ describe("createFetchClient", () => {
       });
 
     const handler = createRequestHandler(api, { basePath: "/api" });
-    const client = createFetchClient<typeof api.routes>("http://test/api", {
+    const client = createClient(await openapiOf(api), "http://test/api", {
       fetch: (url, init) => handler(new Request(url, init)),
     });
 
@@ -331,10 +323,10 @@ describe("createFetchClient", () => {
   test("force immediate invalidation", async () => {
     vi.useFakeTimers();
     const minTTL = 1000;
-    const debounceClient = createFetchClient<typeof api.routes>(
-      "https://example.com/api",
-      { fetch, minTTL },
-    );
+    const debounceClient = createClient(openapi, "https://example.com/api", {
+      fetch,
+      minTTL,
+    });
     try {
       const cb = vi.fn();
       const observable = debounceClient.books.get();
@@ -362,10 +354,10 @@ describe("createFetchClient", () => {
     // elapses.
     vi.useFakeTimers();
     const minTTL = 1000;
-    const debounceClient = createFetchClient<typeof api.routes>(
-      "https://example.com/api",
-      { fetch, minTTL },
-    );
+    const debounceClient = createClient(openapi, "https://example.com/api", {
+      fetch,
+      minTTL,
+    });
     try {
       const cb = vi.fn();
       const observable = debounceClient.books.get();

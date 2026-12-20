@@ -2,13 +2,11 @@ import {
   buildUrl,
   createRuntime,
   type Options,
-  type ProxyMethods,
-} from "./create-fetch-client.js";
+  type Runtime,
+} from "./runtime.js";
 import type { OpenAPIClient, OpenAPIDocument } from "./openapi-client-types.js";
 
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
-/** Properties every node with a GET has besides the HTTP methods. */
-const NODE_METHODS = ["revalidate"];
 
 interface TreeNode {
   statics: Map<string, TreeNode>;
@@ -64,11 +62,13 @@ export function buildTree(document: OpenAPIDocument): TreeNode {
 }
 
 function check(node: TreeNode, path: string) {
-  const reserved = [...HTTP_METHODS, ...NODE_METHODS];
+  // the methods this node has, which its children can't be named like
+  const taken = new Set<string>(node.methods);
+  if (node.methods.has("get")) taken.add("revalidate");
   const names = [...node.statics.keys()];
   if (node.param) names.push(node.param.name);
   for (const name of names) {
-    if (reserved.includes(name)) {
+    if (taken.has(name)) {
       throw new Error(
         `Toapi: the segment \`${name}\` after \`${path || "/"}\` would clash with the \`${name}\` method`,
       );
@@ -115,7 +115,7 @@ export function createClient<Routes>(
 }
 
 function createNode(
-  runtime: ProxyMethods,
+  runtime: Runtime,
   node: TreeNode,
   url: string,
   isRoot = false,

@@ -198,9 +198,7 @@ export const api = defineApi({
       },
       async (req) => {
         const query = req.query();
-        return TResponse.json(
-          query.optional === undefined ? {} : query,
-        );
+        return TResponse.json(query.optional === undefined ? {} : query);
       },
     ),
   });

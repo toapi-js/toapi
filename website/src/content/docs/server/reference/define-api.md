@@ -119,7 +119,7 @@ In the handler this is accessed via `req.params().path` (which would be `"images
 
 ## Type inference
 
-The primary purpose of `defineApi` is to build a TypeScript type representing your entire API surface. This type is inferred automatically as you chain `.route()` calls, and is consumed by [`createFetchClient`](/toapi/client/) as `typeof api` to produce the fully-typed client.
+`defineApi` builds a TypeScript type representing your entire API surface, inferred as you chain `.route()` calls, which types the handlers. The [client](/toapi/client/) is built from the OpenAPI document generated from it (see [`generateOpenAPISchema`](/toapi/server/reference/generate-openapi-schema/)), so it works with Rust Toapi servers too.
 
 ## Related
 

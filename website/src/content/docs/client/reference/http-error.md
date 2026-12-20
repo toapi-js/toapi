@@ -38,7 +38,7 @@ When a response is not `200`:
 import { HttpError } from "@toapi/client";
 
 try {
-  await client.users["999"].get();
+  await client.users.id(999).get();
 } catch (error) {
   if (error instanceof HttpError) {
     console.error(`Request failed (${error.status}): ${error.message}`);
@@ -53,10 +53,10 @@ try {
 ```
 
 :::tip
-Errors from failed background revalidations are not thrown to your `await` — the client keeps serving the last good value and reports the error through the configured [`Logger`](/toapi/client/reference/create-fetch-client/#logger) instead. Only the request you directly await (or the promise passed to a subscriber) rejects with `HttpError`.
+Errors from failed background revalidations are not thrown to your `await` — the client keeps serving the last good value and reports the error through the configured [`Logger`](/toapi/client/reference/create-client/#logger) instead. Only the request you directly await (or the promise passed to a subscriber) rejects with `HttpError`.
 :::
 
 ## Related
 
-- [createFetchClient](/toapi/client/reference/create-fetch-client/)
+- [createClient](/toapi/client/reference/create-client/)
 - [Revalidation & subscriptions](/toapi/client/reference/revalidation/)

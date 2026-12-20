@@ -110,7 +110,7 @@ This matters so frameworks such as React do not get stuck in infinite render loo
 
 The client cache is cleared on every page load — it does not persist data across page loads (that is the job of the service worker).
 
-Data in the client cache automatically refreshes when its TTL expires plus a random jitter (the maximum jitter is configurable via the `maxOverdueTTL` option to `createFetchClient`, default 1000ms) to avoid thundering-herd problems.
+Data in the client cache automatically refreshes when its TTL expires plus a random jitter (the maximum jitter is configurable via the `maxOverdueTTL` option to `createClient`, default 1000ms) to avoid thundering-herd problems.
 
 This means a response with a TTL of 10 seconds:
 
@@ -140,7 +140,7 @@ client.books.get().subscribe((data) => {
 });
 ```
 
-The client debounces fetches per URL for a short timeout. This timeout is configurable via the `minTTL` option to `createFetchClient`, default 100ms.
+The client debounces fetches per URL for a short timeout. This timeout is configurable via the `minTTL` option to `createClient`, default 100ms.
 
 ## Related
 

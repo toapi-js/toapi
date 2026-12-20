@@ -184,4 +184,20 @@ describe("OpenAPI", () => {
       },
     ]);
   });
+
+  test("void responses have no content, path parameters without a schema are strings", async () => {
+    const api = defineApi().route("/things/:id", {
+      DELETE: defineHandler(
+        { authorize: () => true, response: z.void() },
+        async () => TResponse.void(),
+      ),
+    });
+    const spec = await generateOpenAPISchema(api);
+    expect(spec.paths?.["/things/{id}"]?.delete).toEqual({
+      parameters: [
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: { "200": { description: "OK" } },
+    });
+  });
 });

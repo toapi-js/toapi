@@ -1,9 +1,9 @@
 ---
-title: "Route types (GetRoute & PostRoute)"
-description: "GetRoute and PostRoute describe the callable shape of a single client route, useful for typing wrappers and helpers."
+title: "Route types (GetRoute)"
+description: "GetRoute describes the callable shape of a client GET, useful for typing wrappers and props."
 ---
 
-`@toapi/client` exports two helper types that describe the callable signature of a single route method. You rarely need them when calling the client directly — the full `Client<Routes>` type already infers everything — but they are handy when writing generic wrappers, adapters, or utilities that accept "a GET-style" or "a POST-style" route callable.
+`@toapi/client` exports a helper type that describes the callable signature of a `GET`. You rarely need it when calling the client directly — `createClient` already infers everything — but it is handy for generic wrappers, or for passing a route as a prop.
 
 ## `GetRoute`
 
@@ -28,33 +28,7 @@ type ListUsers = GetRoute<User[]>;
 type SearchUsers = GetRoute<User[], { active: boolean }>;
 ```
 
-## `PostRoute`
-
-```ts
-export type PostRoute<R, Q = unknown, B = unknown> = (
-  query: Q | FormData,
-  body: B | FormData,
-  req?: RequestInit,
-) => Promise<R>;
-```
-
-Describes a mutation callable that resolves to `R`.
-
-- **`R`** — the response type.
-- **`Q`** *(optional)* — the query-parameter type.
-- **`B`** *(optional)* — the request-body type.
-
-```ts
-import type { PostRoute } from "@toapi/client";
-
-type CreateUser = PostRoute<User, undefined, { name: string }>;
-```
-
-:::note
-These are descriptive helper types. The actual argument order the runtime client uses for mutations is `(body, req?)` with query params carried on `req.query` — see [createFetchClient](/toapi/client/reference/create-fetch-client/#post-body-req--put-body-req--patch-body-req). Reach for `GetRoute`/`PostRoute` when you need a compact type for a route callable rather than as a description of the exact call convention.
-:::
-
 ## Related
 
-- [createFetchClient](/toapi/client/reference/create-fetch-client/)
+- [createClient](/toapi/client/reference/create-client/)
 - [Observable](/toapi/client/reference/observable/)

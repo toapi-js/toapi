@@ -1,14 +1,8 @@
-import type {
-  Path as BasePath,
-  BaseRoute,
-  Logger,
-  MaybePromise,
-  Observable,
-} from "@toapi/common";
+import type { Logger, Observable } from "@toapi/common";
 import { INVALIDATIONS_ROUTE, TAGS_HEADER } from "@toapi/common";
 import { buildObservable } from "./build-observable.js";
 import { Cache } from "./cache.js";
-import type { Client, Revalidating } from "./client-types.js";
+import type { Revalidating } from "./openapi-client-types.js";
 import { handleResponse } from "./handle-response.js";
 import { listenForInvalidations } from "./invalidation-stream.js";
 import { PubSub } from "./pub-sub.js";
@@ -32,11 +26,8 @@ export interface Options {
 
 const DEFAULT_MIN_TTL = 100;
 
-/** The cache, requests and invalidation stream shared by both clients. */
-export function createRuntime(
-  apiUrl: string,
-  options: Options = {},
-): ProxyMethods {
+/** The cache, requests and invalidation stream behind a client. */
+export function createRuntime(apiUrl: string, options: Options = {}): Runtime {
   const fetch = options.fetch ?? globalFetch;
 
   const minTTL = options?.minTTL ?? DEFAULT_MIN_TTL;
@@ -134,26 +125,7 @@ export function createRuntime(
   return { load, mutate, revalidate };
 }
 
-/**
- * @deprecated Build the client from the API's OpenAPI document with
- * `createClient(openapi, apiUrl)` instead, which works for Rust servers too
- * and takes path parameters as functions (`client.users.id(123)` instead of
- * `client.users["123"]`). `createFetchClient` will be removed in a future
- * major version.
- */
-export function createFetchClient<
-  Routes extends Record<BasePath, MaybePromise<BaseRoute>>,
->(apiUrl: string, options: Options = {}) {
-  const methods = createRuntime(apiUrl, options);
-
-  return new Proxy(() => {}, {
-    get(_target, prop: string) {
-      return createProxy(methods, apiUrl, prop);
-    },
-  }) as unknown as Client<Routes>;
-}
-
-export interface ProxyMethods {
+export interface Runtime {
   load(url: string, init?: RequestInit): Promise<unknown> & Observable<unknown>;
   revalidate(url: string): Promise<void>;
   mutate(
@@ -172,51 +144,4 @@ export function buildUrl(baseUrl: string, query: unknown) {
     searchParams.append(key, value as string);
   }
   return searchParams.size > 0 ? baseUrl + "?" + searchParams : baseUrl;
-}
-
-function createProxy(methods: ProxyMethods, baseUrl: string, lastProp: string) {
-  return new Proxy(() => {}, {
-    get(_target, prop: string | symbol) {
-      if (typeof prop === "symbol") {
-        if (prop === Symbol.toPrimitive) {
-          return function toPrimitive() {
-            return `[TApi Route ${baseUrl}/${lastProp}]`;
-          };
-        }
-        return undefined;
-      }
-      return createProxy(methods, baseUrl + "/" + lastProp, prop);
-    },
-    apply(_target, _thisArg, args) {
-      switch (lastProp) {
-        case "revalidate": {
-          return methods.revalidate(buildUrl(baseUrl, args[0]));
-        }
-        case "get": {
-          return methods.load(buildUrl(baseUrl, args[0]), args[1]);
-        }
-        case "delete": {
-          return methods.mutate(
-            "DELETE",
-            buildUrl(baseUrl, args[0]),
-            undefined,
-            args[1],
-          );
-        }
-        case "post":
-        case "put":
-        case "patch": {
-          return methods.mutate(
-            lastProp.toUpperCase(),
-            buildUrl(baseUrl, args[1]?.query),
-            args[0],
-            args[1],
-          );
-        }
-
-        default:
-          throw new Error(`Tapi: Unsupported method: ${lastProp}`);
-      }
-    },
-  });
 }

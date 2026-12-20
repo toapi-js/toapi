@@ -3,13 +3,14 @@ import { db } from "../db";
 import z from "zod";
 
 const params = {
-  id: z.string(),
+  id: z.coerce.number().pipe(z.int()),
 };
 
 export const DELETE = defineHandler(
   {
     params,
     authorize: () => true,
+    response: z.void(),
   },
   async (req) => {
     db.prepare("DELETE FROM todos WHERE id = ?").run(req.params().id);
@@ -27,6 +28,7 @@ export const PATCH = defineHandler(
     body: z.object({
       done: z.boolean(),
     }),
+    response: z.void(),
   },
   async (req) => {
     const { done } = await req.data();

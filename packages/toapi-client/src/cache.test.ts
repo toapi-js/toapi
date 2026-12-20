@@ -1,7 +1,8 @@
 import { TResponse } from "@toapi/common";
 import { createRequestHandler, defineApi, defineHandler } from "@toapi/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { createFetchClient } from "./create-fetch-client.js";
+import { createClient } from "./create-client.js";
+import { openapiOf } from "./test-client.mock.js";
 
 describe("Client cache", () => {
   const get = vi.fn(async () => {
@@ -22,10 +23,10 @@ describe("Client cache", () => {
   };
 
   const handler = createRequestHandler(api);
-  let client: ReturnType<typeof createFetchClient<typeof api.routes>>;
+  let client: any;
 
-  beforeEach(() => {
-    client = createFetchClient<typeof api.routes>("http://localhost:3000", {
+  beforeEach(async () => {
+    client = createClient(await openapiOf(api), "http://localhost:3000", {
       fetch: (url, init) => handler(new Request(url, init)),
       logger,
     });

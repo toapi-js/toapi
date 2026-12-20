@@ -1,5 +1,9 @@
 import type { Observable } from "@toapi/common";
-import type { Revalidating } from "./client-types.js";
+
+/** Mutations resolve once the queries they invalidated were refetched. */
+export type Revalidating<T> = {
+  revalidated: Promise<T>;
+};
 
 /** One operation of a route, as `toapi-client types` generates it. */
 export interface Operation {

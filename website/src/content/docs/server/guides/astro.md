@@ -50,12 +50,26 @@ export const ALL: APIRoute = ({ request }) => {
 
 Create a client for browser-side usage.
 
+Without Vite, generate `openapi.json` and its types with a small script whenever the API changes (see [createClient](/toapi/client/reference/create-client/#without-vite)):
+
+```ts
+// scripts/openapi.ts — run with `node scripts/openapi.ts`
+import { writeFile } from "node:fs/promises";
+import { generateTypes } from "@toapi/client/codegen";
+import { generateOpenAPISchema } from "@toapi/server";
+import { api } from "../src/api";
+
+const document = await generateOpenAPISchema(api);
+await writeFile("openapi.json", JSON.stringify(document, null, 2) + "\n");
+await writeFile("openapi.d.json.ts", generateTypes(document));
+```
+
 ```ts
 // src/client.ts
-import { createFetchClient } from "@toapi/client";
-import type { api } from "./api";
+import { createClient } from "@toapi/client";
+import openapi from "../openapi.json";
 
-export const client = createFetchClient<typeof api.routes>("/api");
+export const client = createClient(openapi, "/api");
 ```
 
 ## 4. Add a route
@@ -109,21 +123,22 @@ Use the client in your `<script>` tags or within UI framework components (React,
 
 ### Server-side usage (frontmatter)
 
-When fetching data inside Astro component frontmatter (which runs on the server during build or SSR), pair [`createRequestHandler`](/toapi/server/reference/create-request-handler/) with `createFetchClient` to call handlers directly without an HTTP round-trip.
+When fetching data inside Astro component frontmatter (which runs on the server during build or SSR), pair [`createRequestHandler`](/toapi/server/reference/create-request-handler/) with `createClient` to call handlers directly without an HTTP round-trip.
 
 First, set up a server client helper:
 
 ```ts
 // src/server-client.ts
-import { createFetchClient } from "@toapi/client";
+import { createClient } from "@toapi/client";
 import { createRequestHandler } from "@toapi/server";
+import openapi from "../openapi.json";
 import { api } from "./api";
 
 const handler = createRequestHandler(api);
-export const serverClient = createFetchClient<typeof api.routes>(
-  "http://localhost",
-  { fetch: (url, init) => handler(new Request(url, init)) },
-);
+export const serverClient = createClient(openapi, "http://localhost", {
+  fetch: (url, init) => handler(new Request(url, init)),
+  invalidationsUrl: false,
+});
 ```
 
 Then use it in your Astro pages:

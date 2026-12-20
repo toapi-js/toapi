@@ -93,7 +93,10 @@ describe("createClient", () => {
 
   test("segments named like a method fail", () => {
     expect(() =>
-      buildTree({ openapi: "3.1.0", paths: { "/users/{get}": { get: {} } } }),
+      buildTree({
+        openapi: "3.1.0",
+        paths: { "/users": { get: {} }, "/users/{get}": { get: {} } },
+      }),
     ).toThrow(
       "the segment `get` after `/users` would clash with the `get` method",
     );

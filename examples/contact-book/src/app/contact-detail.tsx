@@ -6,7 +6,7 @@ import { client } from "../client";
 export function ContactDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const contact = useQuery(client.contacts[id!]!.get());
+  const contact = useQuery(client.contacts.id(id!).get());
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -21,12 +21,12 @@ export function ContactDetail() {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    await client.contacts[id!]!.patch({ name, email, phone });
+    await client.contacts.id(id!).patch({ name, email, phone });
     setEditing(false);
   }
 
   async function handleDelete() {
-    await client.contacts[id!]!.delete();
+    await client.contacts.id(id!).delete();
     router.push("/");
   }
 

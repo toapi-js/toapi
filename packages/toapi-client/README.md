@@ -1,6 +1,6 @@
 # @toapi/client
 
-The typed fetch client for Toapi: a proxy that mirrors your [@toapi/server](https://www.npmjs.com/package/@toapi/server) API, with deduplication, tag-based revalidation, and subscriptions.
+The typed fetch client for Toapi, built from the OpenAPI document of a [@toapi/server](https://www.npmjs.com/package/@toapi/server) or Rust Toapi API, with deduplication, tag-based revalidation, and subscriptions.
 
 📚 [Docs](https://toapi-js.github.io/toapi/client/)
 
@@ -30,9 +30,3 @@ The types come from `openapi.d.json.ts` next to the document (with
 ```bash
 npx toapi-client types openapi.json
 ```
-
-## Deprecated: `createFetchClient`
-
-`createFetchClient<typeof api.routes>(url)`, which takes its types from the
-server's TypeScript types and path parameters as `client.users["123"]`, still
-works but is deprecated and will be removed in a future major version.

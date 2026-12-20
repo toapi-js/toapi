@@ -28,14 +28,14 @@ export function App() {
                 const newDone = e.currentTarget.checked;
                 startTransition(async () => {
                   updateOptimistic({ id: todo.id, done: newDone });
-                  await client.todos[todo.id]!.patch({ done: newDone }).revalidated;
+                  await client.todos.id(todo.id).patch({ done: newDone }).revalidated;
                 });
               }}
             />
             {todo.text}
             <form
               className="delete-form"
-              action={client.todos[todo.id]!.delete}
+              action={client.todos.id(todo.id).delete}
             >
               <button type="submit">🗑</button>
             </form>

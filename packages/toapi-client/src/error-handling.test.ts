@@ -4,8 +4,9 @@ import {
   defineHandler,
   PubSub,
 } from "@toapi/server";
-import { describe, expect, test, vi } from "vitest";
-import { createFetchClient } from "./create-fetch-client.js";
+import { beforeAll, describe, expect, test, vi } from "vitest";
+import { createClient } from "./create-client.js";
+import { openapiOf } from "./test-client.mock.js";
 import { HttpError } from "@toapi/common";
 
 describe("Error Handling", () => {
@@ -24,9 +25,12 @@ describe("Error Handling", () => {
   const clientLogger = {
     error: vi.fn(),
   };
-  const client = createFetchClient<typeof api.routes>("http://localhost", {
-    fetch: (url, init) => requestHandler(new Request(url, init)),
-    logger: clientLogger,
+  let client: any;
+  beforeAll(async () => {
+    client = createClient(await openapiOf(api), "http://localhost", {
+      fetch: (url, init) => requestHandler(new Request(url, init)),
+      logger: clientLogger,
+    });
   });
 
   test("Errors are cached for minTTL", async () => {

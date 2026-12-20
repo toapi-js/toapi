@@ -1,11 +1,11 @@
 ---
 title: "@toapi/client"
-description: "The typed fetch client for Toapi: a proxy that mirrors your API, with deduplication, tag-based revalidation, and subscriptions."
+description: "The typed fetch client for Toapi, built from the API's OpenAPI document, with deduplication, tag-based revalidation, and subscriptions."
 ---
 
-`@toapi/client` provides a fully-typed `fetch` client for a Toapi server. You give it the type of your API definition, and it returns a client object whose shape mirrors your routes exactly — every path segment is a property, and every HTTP method is a callable. Request URLs, query parameters, request bodies, and response types are all inferred from your server's `defineApi` type, so a typo or a wrong body shape is a compile error, not a runtime surprise.
+`@toapi/client` provides a fully-typed `fetch` client for a Toapi server, written in TypeScript or Rust. You give it the API's OpenAPI document, and it returns a client object whose shape mirrors your routes exactly — every static path segment is a property, every path parameter a function, and every HTTP method a callable. Request URLs, query parameters, request bodies, and response types are typed from the document, so a typo or a wrong body shape is a compile error, not a runtime surprise.
 
-Under the hood the client is a `Proxy`. There is no generated code and no build step: property access builds the URL, and calling a method (`.get`, `.post`, `.put`, `.patch`, `.delete`) performs the request.
+The document is the `openapi.json` that [`@toapi/vite-plugin`](/toapi/vite-plugin/) writes whenever the dev server reloads your API, together with its types (`openapi.d.json.ts`).
 
 ## Installation
 
@@ -39,10 +39,6 @@ await api.users.id(123).delete();
 
 Path parameters are functions named after the parameter, like in the Rust client. The client works with TypeScript and Rust Toapi servers alike. See [createClient](/toapi/client/reference/create-client/) for where the document and its types come from.
 
-:::caution[Deprecated]
-`createFetchClient<typeof api.routes>(url)`, which takes its types from the server's TypeScript types and path parameters as `client.users["123"]`, is deprecated since Toapi 2.0. The rest of this page describes behavior both clients share; its route table shows the deprecated syntax. See [createFetchClient](/toapi/client/reference/create-fetch-client/).
-:::
-
 ## How routes map to methods
 
 The property path you access on the client becomes the request path, and the final method call decides the HTTP verb.
@@ -52,11 +48,11 @@ The property path you access on the client becomes the request path, and the fin
 | `GET /users` | `client.users.get()` | `GET /users` |
 | `GET /users` (with query) | `client.users.get({ active: true })` | `GET /users?active=true` |
 | `POST /users` | `client.users.post(body)` | `POST /users` |
-| `GET /users/:id` | `client.users[id].get()` | `GET /users/{id}` |
-| `PUT /users/:id` | `client.users[id].put(body)` | `PUT /users/{id}` |
-| `DELETE /users/:id` | `client.users[id].delete()` | `DELETE /users/{id}` |
+| `GET /users/:id` | `client.users.id(id).get()` | `GET /users/{id}` |
+| `PUT /users/:id` | `client.users.id(id).put(body)` | `PUT /users/{id}` |
+| `DELETE /users/:id` | `client.users.id(id).delete()` | `DELETE /users/{id}` |
 
-Dynamic segments (`:id`) and wildcard segments (`*rest`) accept a `string | number` in the client type, so `client.users[123]` and `client.users["123"]` are both valid.
+Path parameters (`:id`, and named wildcards like `*rest`) are functions named after the parameter. They take the type the server's `params` schema parses into (a `string` without a schema), and the value is URL-encoded.
 
 ### Method signatures
 
@@ -102,10 +98,11 @@ Non-`2xx` responses reject with an [`HttpError`](/toapi/client/reference/http-er
 
 | Export | Kind | Reference |
 | --- | --- | --- |
-| `createFetchClient` | function | [createFetchClient](/toapi/client/reference/create-fetch-client/) |
-| `Client` | type | [createFetchClient](/toapi/client/reference/create-fetch-client/) |
+| `createClient` | function | [createClient](/toapi/client/reference/create-client/) |
+| `OpenAPIClient`, `OpenAPIDocument`, `ClientOptions` | types | [createClient](/toapi/client/reference/create-client/) |
+| `generateTypes`, `writeTypes` (`@toapi/client/codegen`) | functions | [createClient](/toapi/client/reference/create-client/) |
 | `Observable` | type | [Observable](/toapi/client/reference/observable/) |
-| `GetRoute`, `PostRoute` | types | [Route types](/toapi/client/reference/route-types/) |
+| `GetRoute` | type | [Route types](/toapi/client/reference/route-types/) |
 | `HttpError` | class (re-export) | [HttpError](/toapi/client/reference/http-error/) |
 | `INVALIDATIONS_ROUTE` | constant (re-export) | [Revalidation & subscriptions](/toapi/client/reference/revalidation/) |
-| `Logger` | type (re-export) | [createFetchClient](/toapi/client/reference/create-fetch-client/) |
+| `Logger` | type (re-export) | [createClient](/toapi/client/reference/create-client/#logger) |

@@ -52,15 +52,28 @@ export const DELETE = handler;
 
 To consume your API from client components, create a type-safe fetch client.
 
+Without Vite, generate `openapi.json` and its types with a small script whenever the API changes (see [createClient](/toapi/client/reference/create-client/#without-vite)):
+
+```ts
+// scripts/openapi.ts — run with `node scripts/openapi.ts`
+import { writeFile } from "node:fs/promises";
+import { generateTypes } from "@toapi/client/codegen";
+import { generateOpenAPISchema } from "@toapi/server";
+import { api } from "../src/api";
+
+const document = await generateOpenAPISchema(api);
+await writeFile("openapi.json", JSON.stringify(document, null, 2) + "\n");
+await writeFile("openapi.d.json.ts", generateTypes(document));
+```
+
 ```ts
 // src/client.ts
 "use client";
 
-import { createFetchClient } from "@toapi/client";
-import type { api } from "@/api";
+import { createClient } from "@toapi/client";
+import openapi from "../openapi.json";
 
-// Assuming your API is mounted at /api
-export const client = createFetchClient<typeof api.routes>("/api");
+export const client = createClient(openapi, "/api");
 ```
 
 ## 4. Add a route
@@ -117,21 +130,22 @@ For a first-class React integration with hooks and Suspense, see [`@toapi/react`
 
 ### Server components
 
-For Server Components, skip the HTTP overhead by pairing [`createRequestHandler`](/toapi/server/reference/create-request-handler/) with `createFetchClient`. This calls your handlers directly.
+For Server Components, skip the HTTP overhead by pairing [`createRequestHandler`](/toapi/server/reference/create-request-handler/) with `createClient`. This calls your handlers directly.
 
 Create a server-only client instance:
 
 ```ts
 // src/server-client.ts
-import { createFetchClient } from "@toapi/client";
+import { createClient } from "@toapi/client";
 import { createRequestHandler } from "@toapi/server";
+import openapi from "../openapi.json";
 import { api } from "@/api";
 
 const handler = createRequestHandler(api);
-export const serverClient = createFetchClient<typeof api.routes>(
-  "http://localhost",
-  { fetch: (url, init) => handler(new Request(url, init)) },
-);
+export const serverClient = createClient(openapi, "http://localhost", {
+  fetch: (url, init) => handler(new Request(url, init)),
+  invalidationsUrl: false,
+});
 ```
 
 Then use it in your Server Component:

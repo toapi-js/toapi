@@ -46,7 +46,7 @@ await client.users.get({ active: true }); // now served from fresh cache
 
 ## 3. Time-based revalidation
 
-When the server sends an `X-TAPI-Expires-At` header, the client schedules a background revalidation for that time (plus a small random jitter bounded by `maxOverdueTTL`, to avoid stampedes). This happens regardless of whether the entry currently has subscribers. `maxOverdueTTL` is configurable via [`createFetchClient` options](/toapi/client/reference/create-fetch-client/#options).
+When the server sends an `X-TAPI-Expires-At` header, the client schedules a background revalidation for that time (plus a small random jitter bounded by `maxOverdueTTL`, to avoid stampedes). This happens regardless of whether the entry currently has subscribers. `maxOverdueTTL` is configurable via [`createClient` options](/toapi/client/reference/create-client/#options).
 
 ## 4. Server-pushed invalidation
 
@@ -62,12 +62,12 @@ Configure or disable this with the `invalidationsUrl` option:
 
 ```ts
 // custom endpoint
-createFetchClient<typeof api.routes>(apiUrl, {
+createClient(openapi, apiUrl, {
   invalidationsUrl: "https://example.com/api/__tapi/invalidations",
 });
 
 // disable server-push entirely
-createFetchClient<typeof api.routes>(apiUrl, { invalidationsUrl: false });
+createClient(openapi, apiUrl, { invalidationsUrl: false });
 ```
 
 ## Failed requests
@@ -94,6 +94,6 @@ See [Observable](/toapi/client/reference/observable/) for the subscription API i
 
 ## Related
 
-- [createFetchClient](/toapi/client/reference/create-fetch-client/)
+- [createClient](/toapi/client/reference/create-client/)
 - [Observable](/toapi/client/reference/observable/)
 - [HttpError](/toapi/client/reference/http-error/)
