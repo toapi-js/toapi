@@ -4,7 +4,7 @@ import type { Schema } from "@toapi/common";
 export function defineHandler<
   Response,
   AuthData,
-  Params extends Record<string, string> = {},
+  Params extends Record<string, unknown> = {},
   Query extends Record<string, unknown> = {},
   Body = undefined
 >(

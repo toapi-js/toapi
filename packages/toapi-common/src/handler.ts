@@ -8,7 +8,7 @@ export type HandlerFn<Response, AuthData, Params, Query, Body> = (
 
 export type Handler<
   Response,
-  Params extends Record<string, string>,
+  Params extends Record<string, unknown>,
   Query extends Record<string, unknown>,
   Body
 > = {

@@ -34,7 +34,7 @@ main();
 ```ts
 function generateOpenAPISchema(
   apiDefinition: ApiDefinition<Routes>,
-  options: { info: { title: string; version: string } },
+  options?: { info?: { title: string; version: string } },
 ): Promise<OpenAPIDocument>;
 ```
 
@@ -50,7 +50,7 @@ The API definition object returned by [`defineApi`](/toapi/server/reference/defi
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `info` | `{ title: string; version: string }` | **Required.** Metadata for the API specification. |
+| `info` | `{ title: string; version: string }` | Metadata for the API specification. Defaults to the `oas` passed to [`defineApi`](/toapi/server/reference/define-api/). |
 
 ## Schema mapping
 
@@ -66,6 +66,32 @@ The function iterates through all routes in your API and maps the Zod schemas fr
 ### Path parameter transformation
 
 Toapi uses colon syntax (e.g. `/users/:id`) for path parameters. `generateOpenAPISchema` automatically converts this to OpenAPI curly-brace syntax (e.g. `/users/{id}`).
+
+### Parameters are described by their parsed type
+
+Path and query parameters arrive as strings. Their `params` and `query` schemas parse them, and the document describes the type they are parsed into, so clients send the right values:
+
+```ts
+.route("/users/:id", {
+  GET: defineHandler(
+    {
+      authorize: () => true,
+      // `{ "type": "integer", "minimum": 0 }` in the document
+      params: { id: z.coerce.number().pipe(z.int().min(0)) },
+    },
+    async (req) => {
+      const { id } = req.params(); // number
+      // ...
+    },
+  ),
+});
+```
+
+Query parameters whose schema accepts `undefined` are optional, all others required. Request bodies are always required.
+
+### Named schemas
+
+Schemas with an `id` in their zod metadata, e.g. `z.object({ ... }).meta({ id: "User" })`, become `#/components/schemas/User` references. Clients generated from the document use the id as the type name.
 
 ### Response schemas
 

@@ -230,6 +230,30 @@ cargo install wasm-bindgen-cli --version <wasm-bindgen version in Cargo.lock>
 cargo test -p toapi-client --target wasm32-unknown-unknown --test wasm
 ```
 
+## TypeScript
+
+Rust and TypeScript clients and servers work with each other: the TypeScript
+server (`@toapi/server`) writes the same kind of OpenAPI document, and the
+TypeScript client can be built from a document with `createClient`, with the
+same path tree (`api.users.id(1).get()`):
+
+```ts
+import { createClient } from "@toapi/client";
+import openapi from "./openapi.json";
+
+const api = createClient(openapi, "http://localhost:3000/api");
+const user = await api.users.id(1).get();
+```
+
+`npx toapi-client types openapi.json` writes the types for it
+(`openapi.d.json.ts`, committed next to `examples/users-server/openapi.json`).
+
+[`examples/users`](../examples/users) is the example API in TypeScript. The
+end-to-end tests run the Rust client against both servers
+(`examples/users-client/tests/e2e.rs`; the TypeScript server's are ignored by
+default, run them with `--include-ignored` after `pnpm install && pnpm build`)
+and the TypeScript client against both servers (`examples/users/tests`).
+
 ## Not covered yet
 
 - Redis/Postgres caches (implement `Cache`), for caching across server

@@ -39,6 +39,20 @@ await client.users["123"].delete();
 
 See [createFetchClient](/toapi/client/reference/create-fetch-client/) for the full reference.
 
+## Building the client from OpenAPI
+
+The client can also be built from the API's OpenAPI document, which works for Rust Toapi servers too. Path parameters are functions there, like in the Rust client:
+
+```ts
+import { createClient } from "@toapi/client";
+import openapi from "./openapi.json"; // written by @toapi/vite-plugin
+
+const api = createClient(openapi, "https://example.com/api");
+const user = await api.users.id(123).get();
+```
+
+See [createClient](/toapi/client/reference/create-client/).
+
 ## How routes map to methods
 
 The property path you access on the client becomes the request path, and the final method call decides the HTTP verb.

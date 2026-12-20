@@ -3,6 +3,7 @@ import type {
   BaseRoute,
   Logger,
   MaybePromise,
+  Observable,
 } from "@toapi/common";
 import { INVALIDATIONS_ROUTE, TAGS_HEADER } from "@toapi/common";
 import { buildObservable } from "./build-observable.js";
@@ -14,19 +15,28 @@ import { PubSub } from "./pub-sub.js";
 
 const globalFetch = fetch;
 
-interface Options {
+export interface Options {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   minTTL?: number;
   maxOverdueTTL?: number;
   logger?: Logger;
+  /**
+   * The URL of the invalidation stream, or `false` to not listen to it.
+   * Defaults to the API's. Outside the browser, the client only listens when
+   * it's set explicitly.
+   */
   invalidationsUrl?: string | false;
+  /** Stops listening to the invalidation stream when aborted. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_MIN_TTL = 100;
 
-export function createFetchClient<
-  Routes extends Record<BasePath, MaybePromise<BaseRoute>>,
->(apiUrl: string, options: Options = {}) {
+/** The cache, requests and invalidation stream shared by both clients. */
+export function createRuntime(
+  apiUrl: string,
+  options: Options = {},
+): ProxyMethods {
   const fetch = options.fetch ?? globalFetch;
 
   const minTTL = options?.minTTL ?? DEFAULT_MIN_TTL;
@@ -53,6 +63,9 @@ export function createFetchClient<
     onConnect: () => cache.invalidateAll(),
     logger: options.logger,
     invalidationsUrl,
+    // an explicitly configured stream is listened to outside the browser too
+    alwaysListen: typeof options.invalidationsUrl === "string",
+    signal: options.signal,
   });
 
   function load(url: string, init: RequestInit = {}) {
@@ -118,24 +131,24 @@ export function createFetchClient<
     }) as Promise<any> & Revalidating<any>;
   }
 
+  return { load, mutate, revalidate };
+}
+
+export function createFetchClient<
+  Routes extends Record<BasePath, MaybePromise<BaseRoute>>,
+>(apiUrl: string, options: Options = {}) {
+  const methods = createRuntime(apiUrl, options);
+
   return new Proxy(() => {}, {
     get(_target, prop: string) {
-      return createProxy(
-        {
-          revalidate,
-          load,
-          mutate,
-        },
-        apiUrl,
-        prop,
-      );
+      return createProxy(methods, apiUrl, prop);
     },
   }) as unknown as Client<Routes>;
 }
 
-interface ProxyMethods {
-  load(url: string, init?: RequestInit): Promise<unknown>;
-  revalidate(url: string): void;
+export interface ProxyMethods {
+  load(url: string, init?: RequestInit): Promise<unknown> & Observable<unknown>;
+  revalidate(url: string): Promise<void>;
   mutate(
     method: string,
     url: string,
@@ -144,11 +157,11 @@ interface ProxyMethods {
   ): Promise<unknown> & Revalidating<unknown>;
 }
 
-function buildUrl(baseUrl: string, query: unknown) {
+export function buildUrl(baseUrl: string, query: unknown) {
   if (!query || typeof query !== "object") return baseUrl;
   const searchParams = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
-    if (typeof value === "undefined") continue;
+    if (value === undefined || value === null) continue;
     searchParams.append(key, value as string);
   }
   return searchParams.size > 0 ? baseUrl + "?" + searchParams : baseUrl;

@@ -5,33 +5,104 @@ use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use toapi_client::{Client, Error};
 use users_client::*;
 
-async fn start_server() -> String {
-    let router = axum::Router::new()
-        .nest(
-            "/api",
-            users_server::api()
-                .throttle(Duration::from_millis(50))
-                .into_router(),
-        )
-        .with_state(users_server::AppState::default());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    format!("http://{addr}/api")
+/// The server a test runs against: the Rust example server in this process,
+/// or the TypeScript one (`examples/users`) in a Node process.
+#[derive(Clone, Copy)]
+enum Server {
+    Rust,
+    Js,
 }
 
-fn api(base_url: &str, user: &str) -> Api {
+/// A running server; the Node process is killed when it's dropped.
+struct Running {
+    url: String,
+    _process: Option<tokio::process::Child>,
+}
+
+impl std::ops::Deref for Running {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.url
+    }
+}
+
+async fn start_server(server: Server) -> Running {
+    match server {
+        Server::Rust => {
+            let router = axum::Router::new()
+                .nest(
+                    "/api",
+                    users_server::api()
+                        .throttle(Duration::from_millis(50))
+                        .into_router(),
+                )
+                .with_state(users_server::AppState::default());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            Running {
+                url: format!("http://{addr}/api"),
+                _process: None,
+            }
+        }
+        Server::Js => start_js_server().await,
+    }
+}
+
+/// Starts `node src/server.ts` in `examples/users` on a free port. Needs Node
+/// and the built `@toapi/*` packages (`pnpm install && pnpm build`).
+async fn start_js_server() -> Running {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../examples/users");
+    let mut child = tokio::process::Command::new("node")
+        .arg("src/server.ts")
+        .current_dir(dir)
+        .env("PORT", "0")
+        .env("NODE_NO_WARNINGS", "1")
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("could not start node");
+    let stdout = child.stdout.take().unwrap();
+    let mut lines = BufReader::new(stdout).lines();
+    let line = tokio::time::timeout(Duration::from_secs(30), lines.next_line())
+        .await
+        .expect("the TypeScript server didn't start in time")
+        .unwrap()
+        .expect("the TypeScript server exited");
+    let url = line
+        .strip_prefix("listening on ")
+        .unwrap_or_else(|| panic!("unexpected output from the TypeScript server: {line}"))
+        .to_string();
+    // keep reading so the server never blocks on a full pipe
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    Running {
+        url,
+        _process: Some(child),
+    }
+}
+
+fn http_client(user: &str) -> reqwest::Client {
     let mut headers = HeaderMap::new();
     headers.insert(
         AUTHORIZATION,
         HeaderValue::from_str(&format!("Bearer {user}")).unwrap(),
     );
-    let http = reqwest::Client::builder()
+    reqwest::Client::builder()
         .cookie_store(true)
         .default_headers(headers)
         .build()
-        .unwrap();
-    Api::from_client(Client::builder(base_url).http_client(http).build())
+        .unwrap()
+}
+
+fn api(base_url: &str, user: &str) -> Api {
+    Api::from_client(
+        Client::builder(base_url)
+            .http_client(http_client(user))
+            .build(),
+    )
 }
 
 async fn next<T>(stream: &mut (impl futures::Stream<Item = T> + Unpin)) -> T {
@@ -41,9 +112,8 @@ async fn next<T>(stream: &mut (impl futures::Stream<Item = T> + Unpin)) -> T {
         .expect("stream ended")
 }
 
-#[tokio::test]
-async fn queries_and_mutations() {
-    let base_url = start_server().await;
+async fn queries_and_mutations(server: Server) {
+    let base_url = start_server(server).await;
     let api = api(&base_url, "alice");
 
     let alice = api
@@ -119,9 +189,8 @@ async fn calls_build_request_structs() {
     );
 }
 
-#[tokio::test]
-async fn whole_query_and_body() {
-    let base_url = start_server().await;
+async fn whole_query_and_body(server: Server) {
+    let base_url = start_server(server).await;
     let api = api(&base_url, "alice");
 
     let new_user = NewUser {
@@ -163,9 +232,8 @@ async fn whole_query_and_body() {
     );
 }
 
-#[tokio::test]
-async fn request_structs_run_on_the_client() {
-    let base_url = start_server().await;
+async fn request_structs_run_on_the_client(server: Server) {
+    let base_url = start_server(server).await;
     let api = api(&base_url, "alice");
 
     let request = PostUsersRequest {
@@ -183,10 +251,9 @@ async fn request_structs_run_on_the_client() {
     assert_eq!(*fetched, bob);
 }
 
-#[tokio::test]
-async fn unauthorized_mutation() {
-    let base_url = start_server().await;
-    let api = Api::new(&base_url);
+async fn unauthorized_mutation(server: Server) {
+    let base_url = start_server(server).await;
+    let api = Api::new(&*base_url);
     let err = api
         .users
         .post()
@@ -200,9 +267,8 @@ async fn unauthorized_mutation() {
     );
 }
 
-#[tokio::test]
-async fn watch_follows_own_mutations() {
-    let base_url = start_server().await;
+async fn watch_follows_own_mutations(server: Server) {
+    let base_url = start_server(server).await;
     let api = api(&base_url, "alice");
 
     let mut users = Box::pin(api.users.get().watch());
@@ -219,9 +285,8 @@ async fn watch_follows_own_mutations() {
     assert_eq!(*next(&mut users).await.unwrap(), vec![bob]);
 }
 
-#[tokio::test]
-async fn watch_follows_other_clients_through_the_invalidation_stream() {
-    let base_url = start_server().await;
+async fn watch_follows_other_clients_through_the_invalidation_stream(server: Server) {
+    let base_url = start_server(server).await;
     let alice = api(&base_url, "alice");
     let bob = api(&base_url, "bob");
 
@@ -254,3 +319,90 @@ async fn watch_follows_other_clients_through_the_invalidation_stream() {
     }
     assert_eq!(user.name, "Caroline");
 }
+
+/// The client generated from the OpenAPI document of the TypeScript server
+/// (`examples/users/openapi.json`), to check that the Rust generator reads
+/// the documents `@toapi/server` writes.
+mod from_js {
+    toapi_client::generate!("../../../examples/users/openapi.json");
+}
+
+async fn client_from_the_js_document(server: Server) {
+    use from_js::{Api, Role};
+
+    let base_url = start_server(server).await;
+    let api = Api::from_client(
+        Client::builder(&*base_url)
+            .http_client(http_client("alice"))
+            .build(),
+    );
+
+    let ada = api
+        .users
+        .post()
+        .name("Ada")
+        .role(Role::Admin)
+        .await
+        .unwrap();
+    let fetched = api.users.id(ada.id).get().await.unwrap();
+    assert_eq!(*fetched, ada);
+
+    let users = api.users.get().limit(10).await.unwrap();
+    assert_eq!(*users, vec![ada.clone()]);
+
+    let renamed = api
+        .users
+        .id(ada.id)
+        .put()
+        .body(from_js::NewUser {
+            name: "Ada L.".into(),
+            role: Role::Member,
+        })
+        .await
+        .unwrap();
+    assert_eq!(api.users.id(ada.id).get().await.unwrap().name, renamed.name);
+
+    api.users.id(ada.id).delete().await.unwrap();
+    let err = api.users.id(ada.id).get().await.unwrap_err();
+    assert!(
+        matches!(err, Error::Status { status, .. } if status == 404),
+        "{err}"
+    );
+}
+
+/// Every test above, against both servers. The TypeScript server needs Node
+/// and the built packages, so those tests are ignored by default; run them
+/// with `cargo test -p users-client --test e2e -- --include-ignored` after
+/// `pnpm install && pnpm build` in the repository root.
+macro_rules! against_both_servers {
+    ($($test:ident),* $(,)?) => {
+        mod rust_server {
+            $(
+                #[tokio::test]
+                async fn $test() {
+                    super::$test(super::Server::Rust).await
+                }
+            )*
+        }
+
+        mod js_server {
+            $(
+                #[tokio::test]
+                #[ignore = "needs Node and the built @toapi packages"]
+                async fn $test() {
+                    super::$test(super::Server::Js).await
+                }
+            )*
+        }
+    };
+}
+
+against_both_servers!(
+    queries_and_mutations,
+    whole_query_and_body,
+    request_structs_run_on_the_client,
+    unauthorized_mutation,
+    watch_follows_own_mutations,
+    watch_follows_other_clients_through_the_invalidation_stream,
+    client_from_the_js_document,
+);

@@ -5,6 +5,12 @@ import type { Route } from "@toapi/common";
 import { type Cache, PubSub } from "./cache.js";
 import type { RevalidationStreamConfig } from "./revalidation-stream.js";
 
+/**
+ * The parameters of a path, `{ id: any }` for `/users/:id`: a handler's
+ * `params` schema decides what they are parsed into.
+ */
+type PathParams<Path> = { [Key in keyof StrictParams<Path>]: any };
+
 export interface OasInfo {
   title: string;
   version: string;
@@ -59,7 +65,7 @@ export class ApiDefinition<Routes extends Record<BasePath, unknown>> {
     path: Path,
     route: MaybePromise<
       Route<
-        StrictParams<Path>,
+        PathParams<Path>,
         GetResponse,
         GetQuery,
         PostResponse,
@@ -81,7 +87,7 @@ export class ApiDefinition<Routes extends Record<BasePath, unknown>> {
       Routes & {
         [path in Path]: MaybePromise<
           Route<
-            StrictParams<Path>,
+            PathParams<Path>,
             GetResponse,
             GetQuery,
             PostResponse,

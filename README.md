@@ -34,7 +34,7 @@ Run Prisma migrations against throwaway SQLite/PGlite databases in tests.
 ## Rust
 
 ### [rust/](./rust)
-Toapi for Rust: define the API on an axum server, generate OpenAPI from it, generate a typed client (`api.users.id(1).get().await`), and keep caches fresh with tag-based invalidation over the same wire protocol.
+Toapi for Rust: define the API on an axum server, generate OpenAPI from it, generate a typed client (`api.users.id(1).get().await`), and keep caches fresh with tag-based invalidation over the same wire protocol. Rust and TypeScript clients and servers work with each other.
 
 ## Examples
 
@@ -49,6 +49,9 @@ Example of a contact book application using Vite, Toapi and `@toapi/router`.
 
 ### [tables](./examples/tables)
 Example of rendering server data with `@toapi/react`.
+
+### [users](./examples/users)
+The API of `rust/examples/users-server` in TypeScript, with a client built from its OpenAPI document, and end-to-end tests that run the TypeScript and Rust clients against the TypeScript and Rust servers.
 
 ### [vite-plugin-tapi-demo](./examples/vite-plugin-tapi-demo)
 Minimal `@toapi/vite-plugin` setup, including a Docker deployment.

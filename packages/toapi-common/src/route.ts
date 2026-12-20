@@ -1,7 +1,7 @@
 import type { Handler } from "./handler.js";
 
 export type Route<
-  Params extends Record<string, string>,
+  Params extends Record<string, unknown>,
   GetResponse,
   GetQuery extends Record<string, unknown>,
   PostResponse,

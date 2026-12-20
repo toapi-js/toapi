@@ -31,6 +31,25 @@ export default defineConfig({
 | `basePath` | `string` | `"/api"` | Prefix for API routes. Use `""` to mount at the root. |
 | `port` | `number` | — | Default port for Vite's dev/preview server. Falls back to the `PORT` env var. |
 | `external` | `(string \| RegExp)[]` | `[]` | Packages to keep external in the server bundle. By default everything is bundled. |
+| `openapi` | `string \| false` | `"openapi.json"` | Where the dev server writes the API's OpenAPI document, resolved against the Vite root. It is rewritten, together with its types (`openapi.d.json.ts`), whenever the API reloads, and only when it changed. `false` turns this off. |
+
+## OpenAPI document
+
+In dev, the plugin writes the API's OpenAPI document to `openapi.json` and its
+types to `openapi.d.json.ts` every time it (re)loads the API, so a client built
+from it with [`createClient`](/toapi/client/reference/create-client/) stays in
+sync with the server:
+
+```ts
+import { createClient } from "@toapi/client";
+import openapi from "../openapi.json";
+
+const api = createClient(openapi, "/api");
+const user = await api.users.id(1).get();
+```
+
+Commit both files, so builds and other clients (such as the Rust client) can
+use them without running the dev server.
 
 ## Build output
 

@@ -6,68 +6,108 @@ import type { BaseRoute } from "@toapi/common";
 import { ApiDefinition } from "./define-api.js";
 
 interface Options {
-  info: {
+  info?: {
     title: string;
     version: string;
   };
 }
 
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+
+/**
+ * Generates the OpenAPI 3.1 document for an API.
+ *
+ * The document is what the clients are built from, the TypeScript client as
+ * well as the Rust one, so it follows the same conventions as the Rust server:
+ *
+ * - paths use `{param}` placeholders
+ * - path and query parameters are described by the type they are parsed
+ *   into (`z.coerce.number().pipe(z.int())` is an `integer`), not by the
+ *   strings they arrive as
+ * - request bodies are required
+ * - schemas with an `id` in their zod metadata become
+ *   `#/components/schemas/<id>` references
+ */
 export async function generateOpenAPISchema(
   apiDefinition: ApiDefinition<Record<Path, MaybePromise<BaseRoute>>>,
-  options: Options,
+  options: Options = {},
 ): Promise<ReturnType<typeof createDocument>> {
+  const info = options.info ??
+    apiDefinition.oas ?? { title: "API", version: "0.0.0" };
+
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const [path, routePromise] of Object.entries(apiDefinition.routes)) {
+    const route = (await routePromise) as BaseRoute;
+    const item: Record<string, unknown> = {};
+    for (const method of METHODS) {
+      const handler = route[method];
+      if (!handler || typeof handler !== "object" || !("schema" in handler)) {
+        continue;
+      }
+      const schema = handler.schema;
+      const parameters = [
+        ...parameterList("path", schema.params),
+        ...parameterList("query", schema.query),
+      ];
+      item[method.toLowerCase()] = {
+        ...(parameters.length > 0 ? { parameters } : {}),
+        ...(schema.body
+          ? {
+              requestBody: {
+                required: true,
+                content: { "application/json": { schema: schema.body } },
+              },
+            }
+          : {}),
+        responses: {
+          "200": {
+            description: "OK",
+            content: {
+              "application/json": { schema: schema.response ?? z.any() },
+            },
+          },
+        },
+      };
+    }
+    paths[transformPath(path)] = item;
+  }
+
   return createDocument({
     openapi: "3.1.1",
-    info: options.info,
-    paths: Object.fromEntries(
-      await Promise.all(
-        Object.entries(apiDefinition.routes).map(async ([path, route]) => [
-          transformPath(path),
-          Object.fromEntries(
-            Object.entries(await route)
-              .filter(
-                (entry): entry is [string, { schema: any; handler: any }] =>
-                  entry[1] != null &&
-                  typeof entry[1] === "object" &&
-                  "schema" in entry[1] &&
-                  "handler" in entry[1],
-              )
-              .map(([method, handler]) => [
-                method.toLowerCase(),
-                {
-                  requestParams: {
-                    path: z.object(handler.schema.params),
-                    query: z.object(handler.schema.query),
-                  },
-                  requestBody: handler.schema.body && {
-                    content: {
-                      "application/json": {
-                        schema: handler.schema.body,
-                      },
-                    },
-                  },
-                  responses: {
-                    "200": {
-                      description: "200 OK",
-                      content: {
-                        "application/json": {
-                          schema: handler.schema.response || z.any(),
-                        },
-                      },
-                    },
-                  },
-                },
-              ]),
-          ),
-        ]),
-      ),
-    ),
+    info: { ...info },
+    paths: paths as any,
   });
 }
 
-function transformPath(path: string) {
+function parameterList(
+  location: "path" | "query",
+  shape: Record<string, z.ZodType> | undefined,
+) {
+  if (!shape) return [];
+  return Object.entries(shape).map(([name, schema]) => {
+    const required =
+      location === "path" || !schema.safeParse(undefined).success;
+    const { $schema: _, ...jsonSchema } = z.toJSONSchema(schema, {
+      io: "output",
+      unrepresentable: "any",
+    }) as Record<string, unknown>;
+    return {
+      name,
+      in: location,
+      required,
+      ...(typeof jsonSchema.description === "string"
+        ? { description: jsonSchema.description }
+        : {}),
+      schema: jsonSchema,
+    };
+  });
+}
+
+export function transformPath(path: string) {
   return path
     .split("/")
-    .map((segment) => segment.replace(/^:(.+)$/, "{$1}"))
+    .map((segment) =>
+      segment.replace(/^:(.+)$/, "{$1}").replace(/^\*(.+)$/, "{$1}"),
+    )
     .join("/");
 }

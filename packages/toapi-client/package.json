@@ -17,6 +17,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./codegen": {
+      "types": "./dist/codegen-entry.d.ts",
+      "default": "./dist/codegen-entry.js"
     }
   },
   "scripts": {
@@ -40,5 +44,8 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/toapi-js/toapi.git"
+  },
+  "bin": {
+    "toapi-client": "./dist/cli.js"
   }
 }

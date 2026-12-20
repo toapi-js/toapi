@@ -81,3 +81,29 @@ jobs:
       - run: cargo clippy -p toapi-client --all-targets --target wasm32-unknown-unknown -- -D warnings
       - run: cargo clippy -p users-client --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test -p toapi-client --target wasm32-unknown-unknown --test wasm
+
+  e2e:
+    name: End-to-end (TypeScript ↔ Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6.1.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: pnpm install
+      - run: pnpm --filter './packages/*' -r build
+      - run: cargo build --manifest-path rust/Cargo.toml -p users-server
+      # the clients' types, including the ones built from the Rust server's openapi.json
+      - run: pnpm --filter @toapi/example-users typecheck
+      # the TypeScript client against both servers
+      - run: pnpm --filter @toapi/example-users test
+        env:
+          TOAPI_E2E_RUST_SERVER: ${{ github.workspace }}/rust/target/debug/users-server
+      # the Rust client against both servers
+      - run: cargo test --manifest-path rust/Cargo.toml -p users-client --test e2e -- --include-ignored

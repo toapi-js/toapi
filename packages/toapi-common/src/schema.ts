@@ -5,16 +5,22 @@ import type { TRequest } from "./t-request.js";
 export type Schema<
   Response,
   AuthData,
-  Params extends Record<string, string>,
+  Params extends Record<string, unknown>,
   Query extends Record<string, unknown>,
   Body,
 > = {
   __r?: Response;
   __q?: Query;
   __b?: Body;
-  params?: { [key in keyof Params]: ZodType<Params[key], string> };
+  /**
+   * Parses the path parameters, which arrive as strings, e.g.
+   * `z.coerce.number().pipe(z.int())`. The OpenAPI document describes them by
+   * the type they are parsed into.
+   */
+  params?: { [key in keyof Params]: ZodType<Params[key], unknown> };
+  /** Parses the query parameters, which arrive as strings or string arrays. */
   query?: {
-    [key in keyof Query]: ZodType<Query[key], string | string[] | undefined>;
+    [key in keyof Query]: ZodType<Query[key], unknown>;
   };
   body?: ZodType<Body>;
   response?: ZodType<Response>;
