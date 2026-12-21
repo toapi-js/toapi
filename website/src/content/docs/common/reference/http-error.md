@@ -13,20 +13,24 @@ You can throw an `HttpError` from anywhere within your `authorize` function or y
 
 ```ts
 import { defineHandler, HttpError, TResponse } from "@toapi/server";
+import { z } from "zod";
 
-export const GET = defineHandler({ authorize: () => true }, async (req) => {
-  const resource = await findResource(req.params().id);
+export const GET = defineHandler(
+  { authorize: () => true, params: { id: z.string() }, response: Resource },
+  async (req) => {
+    const resource = await findResource(req.params().id);
 
-  if (!resource) {
-    throw new HttpError(404, "Resource not found");
-  }
+    if (!resource) {
+      throw new HttpError(404, "Resource not found");
+    }
 
-  if (resource.isPrivate) {
-    throw new HttpError(403, "Access denied", { reason: "private_resource" });
-  }
+    if (resource.isPrivate) {
+      throw new HttpError(403, "Access denied", { reason: "private_resource" });
+    }
 
-  return TResponse.json(resource);
-});
+    return TResponse.json(resource);
+  },
+);
 ```
 
 ## Signature

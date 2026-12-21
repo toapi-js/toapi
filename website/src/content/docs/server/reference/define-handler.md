@@ -17,6 +17,7 @@ export const GET = defineHandler(
     query: {
       limit: z.coerce.number().min(1).default(10),
     },
+    response: z.object({ limit: z.number() }),
   },
   async (req) => {
     const { limit } = req.query();
@@ -32,7 +33,7 @@ function defineHandler<Response, AuthData, Params, Query, Body>(
   schema: Schema<Response, AuthData, Params, Query, Body>,
   handler: (
     req: TRequest<AuthData, Params, Query, Body>,
-  ) => Promise<TResponse<Response>>,
+  ) => Promise<TResponse<Response> | TResponse<AsyncGenerator<Response>>>,
 ): Handler;
 ```
 
@@ -48,7 +49,7 @@ An object defining the input validation, authorization logic, and response shape
 | `params` | `Record<string, ZodType>` | Optional. A map of Zod schemas validating path parameters (e.g. `/users/:id`). |
 | `query` | `Record<string, ZodType>` | Optional. A map of Zod schemas validating query-string parameters. |
 | `body` | `ZodType` | Optional. Zod schema validating the JSON request body, parsed and validated lazily by `req.data()`. |
-| `response` | `ZodType` | Optional. Zod schema describing the success response. Validated at runtime after the handler returns, and used to describe the `200` response in the generated [OpenAPI document](/toapi/server/reference/generate-openapi-schema/). |
+| `response` | `ZodType` | **Required.** Zod schema describing the success response. Validated at runtime after the handler returns, and used to describe the `200` response in the generated [OpenAPI document](/toapi/server/reference/generate-openapi-schema/), which the client's types are built from. Use `z.void()` for `TResponse.void()` and `ndjson(item)` for `TResponse.ndjson(..)` (items are described, not validated). |
 
 :::note
 `params` and `query` are supplied as **maps of Zod schemas** (e.g. `{ id: z.string() }`), not a single `z.object({...})`. Toapi composes them into an object schema internally.
@@ -67,7 +68,7 @@ The implementation function that receives the validated request and returns a re
 
 ```ts
 export const GET = defineHandler(
-  { authorize: () => true },
+  { authorize: () => true, response: z.object({ message: z.string() }) },
   async () => {
     return TResponse.json({ message: "Hello World" });
   },
@@ -85,6 +86,7 @@ export const GET = defineHandler(
     params: {
       id: z.string().uuid(),
     },
+    response: z.object({ userId: z.string() }),
   },
   async (req) => {
     const { id } = req.params();
@@ -106,6 +108,7 @@ export const POST = defineHandler(
       title: z.string().min(3),
       content: z.string(),
     }),
+    response: z.object({ success: z.boolean(), author: z.string() }),
   },
   async (req) => {
     const user = req.auth();
@@ -127,6 +130,11 @@ export const POST = defineHandler(
       if (!req.headers.get("Authorization")) throw new HttpError(401, "Unauthorized");
       return { userId: "current-user" };
     },
+    response: z.object({
+      success: z.boolean(),
+      title: z.string(),
+      author: z.string(),
+    }),
   },
   async (req) => {
     const user = req.auth();

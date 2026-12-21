@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { HttpError, TResponse } from "@toapi/common";
 import { createRequestHandler, defineApi, defineHandler } from "@toapi/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -231,8 +232,14 @@ describe("client runtime", () => {
     const api = defineApi({
       logger: mockLogger,
     }).route("/thing", {
-      GET: defineHandler({ authorize: () => true }, getThing),
-      DELETE: defineHandler({ authorize: () => true }, deleteThing),
+      GET: defineHandler(
+        { authorize: () => true, response: z.object({ name: z.string() }) },
+        getThing,
+      ),
+      DELETE: defineHandler(
+        { authorize: () => true, response: z.object({ deleted: z.boolean() }) },
+        deleteThing,
+      ),
     });
 
     const handler = createRequestHandler(api, {
@@ -293,10 +300,16 @@ describe("client runtime", () => {
     );
     const api = defineApi({ logger: mockLogger })
       .route("/post", {
-        GET: defineHandler({ authorize: () => true }, getPost),
+        GET: defineHandler(
+          { authorize: () => true, response: z.object({ title: z.string() }) },
+          getPost,
+        ),
       })
       .route("/touchDraft", {
-        POST: defineHandler({ authorize: () => true }, touchDraft),
+        POST: defineHandler(
+          { authorize: () => true, response: z.object({ ok: z.boolean() }) },
+          touchDraft,
+        ),
       });
 
     const handler = createRequestHandler(api, { basePath: "/api" });

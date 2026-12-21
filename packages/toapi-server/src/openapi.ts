@@ -1,6 +1,6 @@
 import { createDocument } from "zod-openapi";
 import z from "zod/v4";
-import type { MaybePromise } from "@toapi/common";
+import { isNdjson, type MaybePromise } from "@toapi/common";
 import type { Path } from "@toapi/common";
 import type { BaseRoute } from "@toapi/common";
 import { ApiDefinition } from "./define-api.js";
@@ -75,7 +75,9 @@ export async function generateOpenAPISchema(
             : {
                 description: "OK",
                 content: {
-                  "application/json": { schema: schema.response ?? z.any() },
+                  [isNdjson(schema.response)
+                    ? "application/x-ndjson"
+                    : "application/json"]: { schema: schema.response },
                 },
               },
         },

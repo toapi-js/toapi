@@ -3,6 +3,7 @@
  * like the `compile_fail` doctests of the Rust client.
  */
 import { createClient } from "@toapi/client";
+import { defineHandler, TResponse } from "@toapi/server";
 import rustOpenapi from "../../../rust/examples/users-server/openapi.json";
 import {
   createUsersClient,
@@ -47,3 +48,10 @@ export const fromRust: UsersClient = createClient(
   "http://localhost",
 );
 export const fromJs: UsersClient = createUsersClient("http://localhost");
+
+// handlers must declare their response schema, which types the client
+export const untyped = defineHandler(
+  // @ts-expect-error: `response` is missing
+  { authorize: () => true },
+  async () => TResponse.json({ ok: true }),
+);

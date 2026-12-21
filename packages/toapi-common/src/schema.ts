@@ -23,7 +23,12 @@ export type Schema<
     [key in keyof Query]: ZodType<Query[key], unknown>;
   };
   body?: ZodType<Body>;
-  response?: ZodType<Response>;
+  /**
+   * Validates the response data and describes it in the OpenAPI document.
+   * Use `z.void()` for handlers that return no data, and `ndjson(item)` for
+   * handlers that stream with `TResponse.ndjson(..)`.
+   */
+  response: ZodType<Response>;
   authorize: (
     req: TRequest<never, Params, Query, never>,
   ) => MaybePromise<AuthData>;

@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { act, render } from "@testing-library/react";
 import { createClient, HttpError } from "@toapi/client";
 import {
@@ -21,8 +22,11 @@ describe("useQuery error handling", () => {
     error: vi.fn(),
   };
   const api = defineApi({ logger: serverLogger }).route("/throws", {
-    GET: defineHandler({ authorize: () => true }, get),
-    POST: defineHandler({ authorize: () => true }, post),
+    GET: defineHandler(
+      { authorize: () => true, response: z.object({ ok: z.boolean() }) },
+      get,
+    ),
+    POST: defineHandler({ authorize: () => true, response: z.unknown() }, post),
   });
   const requestHandler = createRequestHandler(api);
   const clientLogger = {

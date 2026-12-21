@@ -56,6 +56,27 @@ describe("schemaType", () => {
   });
 });
 
+test("ndjson responses are async generators of their items", () => {
+  const types = generateTypes({
+    openapi: "3.1.0",
+    paths: {
+      "/stream": {
+        get: {
+          responses: {
+            "200": {
+              description: "OK",
+              content: {
+                "application/x-ndjson": { schema: { type: "number" } },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(types).toContain("AsyncGenerator<number, void, unknown>");
+});
+
 test("pascalCase", () => {
   expect(pascalCase("user-groups")).toBe("UserGroups");
   expect(pascalCase("user_id")).toBe("UserId");

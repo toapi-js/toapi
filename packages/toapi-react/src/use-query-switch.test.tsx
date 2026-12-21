@@ -22,7 +22,11 @@ import { useQuery } from "./use-query.js";
 describe("useQuery on query change", () => {
   const api = defineApi().route("/thing", {
     GET: defineHandler(
-      { authorize: () => true, query: { q: z.string() } },
+      {
+        authorize: () => true,
+        query: { q: z.string() },
+        response: z.object({ message: z.string() }),
+      },
       async (req) => {
         const { q } = req.query();
         return TResponse.json({ message: `value:${q}` });

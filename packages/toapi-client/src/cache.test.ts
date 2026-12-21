@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { TResponse } from "@toapi/common";
 import { createRequestHandler, defineApi, defineHandler } from "@toapi/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -13,6 +14,7 @@ describe("Client cache", () => {
     GET: defineHandler(
       {
         authorize: () => true,
+        response: z.object({ ok: z.boolean() }),
       },
       get,
     ),

@@ -1,8 +1,12 @@
 import { z } from "zod/v4";
-import { TResponse, HttpError, type Logger } from "@toapi/common";
+import { TResponse, HttpError, ndjson, type Logger } from "@toapi/common";
 import { vi } from "vitest";
 import { defineApi } from "./define-api.js";
 import { defineHandler } from "./define-handler.js";
+
+const book = z.object({ id: z.string(), title: z.string() });
+
+const method = z.object({ method: z.string() });
 
 export const mockLogger: Logger = { error: vi.fn() };
 
@@ -10,19 +14,19 @@ export const api = defineApi({
   logger: mockLogger,
 })
   .route("/books", {
-    GET: defineHandler({ authorize: () => true }, async () =>
-      TResponse.json([
-        { id: "1", title: "Book 1" },
-        { id: "2", title: "Book 2" },
-      ]),
+    GET: defineHandler(
+      { authorize: () => true, response: z.array(book) },
+      async () =>
+        TResponse.json([
+          { id: "1", title: "Book 1" },
+          { id: "2", title: "Book 2" },
+        ]),
     ),
     POST: defineHandler(
       {
         authorize: () => true,
-        body: z.object({
-          id: z.string(),
-          title: z.string(),
-        }),
+        body: book,
+        response: book,
       },
       async (req) => TResponse.json(await req.data()),
     ),
@@ -33,6 +37,7 @@ export const api = defineApi({
         params: { id: z.string() },
         query: { test: z.string() },
         authorize: () => true,
+        response: book,
       },
       async (req) =>
         TResponse.json({
@@ -47,6 +52,7 @@ export const api = defineApi({
         params: { id: z.string() },
         query: { test: z.string() },
         authorize: () => true,
+        response: book,
       },
       async (req) =>
         TResponse.json(
@@ -65,8 +71,9 @@ export const api = defineApi({
   .route("/movies", {
     POST: defineHandler(
       {
-        body: z.object({ id: z.string(), title: z.string() }),
+        body: book,
         authorize: () => true,
+        response: book,
       },
       async (req) =>
         TResponse.json(await req.data(), { cache: { tags: ["movies"] } }),
@@ -76,6 +83,7 @@ export const api = defineApi({
     POST: defineHandler(
       {
         authorize: () => true,
+        response: z.record(z.string(), z.string()),
       },
       async (req) => {
         const data: Record<string, string> = {};
@@ -95,6 +103,7 @@ export const api = defineApi({
           const header = req.headers.get("Authorization");
           return header === "Bearer token";
         },
+        response: z.object({ authorized: z.boolean() }),
       },
       async () => TResponse.json({ authorized: true }),
     ),
@@ -104,6 +113,7 @@ export const api = defineApi({
       {
         params: { path: z.string() },
         authorize: () => true,
+        response: z.object({ path: z.string(), message: z.string() }),
       },
       async (req) =>
         TResponse.json({
@@ -116,6 +126,7 @@ export const api = defineApi({
     GET: defineHandler(
       {
         authorize: () => true,
+        response: z.object({ pathname: z.string() }),
       },
       async (req) => TResponse.json({ pathname: req.url }),
     ),
@@ -124,30 +135,35 @@ export const api = defineApi({
     GET: defineHandler(
       {
         authorize: () => true,
+        response: method,
       },
       async () => TResponse.json({ method: "GET" }),
     ),
     POST: defineHandler(
       {
         authorize: () => true,
+        response: method,
       },
       async () => TResponse.json({ method: "POST" }),
     ),
     PUT: defineHandler(
       {
         authorize: () => true,
+        response: method,
       },
       async () => TResponse.json({ method: "PUT" }),
     ),
     PATCH: defineHandler(
       {
         authorize: () => true,
+        response: method,
       },
       async () => TResponse.json({ method: "PATCH" }),
     ),
     DELETE: defineHandler(
       {
         authorize: () => true,
+        response: method,
       },
       async () => TResponse.json({ method: "DELETE" }),
     ),
@@ -156,6 +172,7 @@ export const api = defineApi({
     GET: defineHandler(
       {
         authorize: () => true,
+        response: z.never(),
       },
       async () => {
         throw new HttpError(404, "Not Found");
@@ -163,17 +180,20 @@ export const api = defineApi({
     ),
   })
   .route("/cached", {
-    GET: defineHandler({ authorize: () => true }, async () =>
-      TResponse.json(
-        { data: "cached" },
-        { cache: { tags: ["cached"], ttl: 60 } },
-      ),
+    GET: defineHandler(
+      { authorize: () => true, response: z.object({ data: z.string() }) },
+      async () =>
+        TResponse.json(
+          { data: "cached" },
+          { cache: { tags: ["cached"], ttl: 60 } },
+        ),
     ),
   })
   .route("/stream", {
     GET: defineHandler(
       {
         authorize: () => true,
+        response: ndjson(z.object({ value: z.number() })),
       },
       async () => {
         async function* stream() {
@@ -192,12 +212,11 @@ export const api = defineApi({
           optional: z.string().optional(),
         },
         authorize: () => true,
+        response: z.object({ optional: z.string().optional() }),
       },
       async (req) => {
         const query = req.query();
-        return TResponse.json(
-          query.optional === undefined ? {} : query,
-        );
+        return TResponse.json(query.optional === undefined ? {} : query);
       },
     ),
   });

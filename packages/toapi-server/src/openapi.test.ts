@@ -38,9 +38,29 @@ describe("OpenAPI", () => {
             description: "OK",
             content: {
               "application/json": {
-                schema: {},
+                schema: {
+                  type: "object",
+                  properties: { authorized: { type: "boolean" } },
+                  required: ["authorized"],
+                  additionalProperties: false,
+                },
               },
             },
+          },
+        },
+      },
+    });
+
+    // streamed responses are described by their items
+    expect(schema.paths?.["/stream"].get?.responses?.["200"]).toEqual({
+      description: "OK",
+      content: {
+        "application/x-ndjson": {
+          schema: {
+            type: "object",
+            properties: { value: { type: "number" } },
+            required: ["value"],
+            additionalProperties: false,
           },
         },
       },
@@ -151,6 +171,7 @@ describe("OpenAPI", () => {
               limit: z.coerce.number().pipe(z.int()).optional(),
               sort: z.enum(["asc", "desc"]),
             },
+            response: z.number(),
           },
           async (req) => TResponse.json(req.params().id),
         ),

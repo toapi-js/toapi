@@ -2,7 +2,7 @@ export { createRequestHandler } from "./create-request-handler.js";
 export { defineApi } from "./define-api.js";
 export { defineHandler } from "./define-handler.js";
 export { HttpError } from "@toapi/common";
-export { TResponse } from "@toapi/common";
+export { TResponse, ndjson } from "@toapi/common";
 export type { TRequest } from "@toapi/common";
 export { generateOpenAPISchema } from "./openapi.js";
 export type { ApiDefinition } from "./define-api.js";

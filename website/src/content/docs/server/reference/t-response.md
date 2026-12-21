@@ -11,10 +11,14 @@ In your route handlers, return instances of `TResponse` (usually via `TResponse.
 
 ```ts
 import { defineHandler, TResponse } from "@toapi/server";
+import { z } from "zod";
 
-export const GET = defineHandler({ authorize: () => true }, async () => {
-  return TResponse.json({ message: "Hello World" });
-});
+export const GET = defineHandler(
+  { authorize: () => true, response: z.object({ message: z.string() }) },
+  async () => {
+    return TResponse.json({ message: "Hello World" });
+  },
+);
 ```
 
 ## Static methods
@@ -45,14 +49,24 @@ Creates a streaming [NDJSON](https://github.com/ndjson/ndjson-spec) response fro
 - **Returns**: `TResponse<AsyncGenerator<T>>`
 
 ```ts
-export const GET = defineHandler({ authorize: () => true }, async () => {
-  async function* streamItems() {
-    yield { id: 1, name: "First" };
-    yield { id: 2, name: "Second" };
-  }
+import { defineHandler, ndjson, TResponse } from "@toapi/server";
+import { z } from "zod";
 
-  return TResponse.ndjson(streamItems());
-});
+export const GET = defineHandler(
+  {
+    authorize: () => true,
+    // describes each streamed item
+    response: ndjson(z.object({ id: z.number(), name: z.string() })),
+  },
+  async () => {
+    async function* streamItems() {
+      yield { id: 1, name: "First" };
+      yield { id: 2, name: "Second" };
+    }
+
+    return TResponse.ndjson(streamItems());
+  },
+);
 ```
 
 ### `TResponse.void(init?)`

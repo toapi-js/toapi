@@ -127,6 +127,7 @@ export const POST = defineHandler(
     },
     params: { id: z.string() },
     body: z.object({ name: z.string() }),
+    response: z.object({ success: z.boolean() }),
   },
   async (req) => {
     // Access typed helpers in the handler

@@ -83,10 +83,14 @@ Create a route handler file. For example, `src/routes/hello.ts`:
 ```ts
 // src/routes/hello.ts
 import { defineHandler, TResponse } from "@toapi/server";
+import { z } from "zod";
 
-export const GET = defineHandler({ authorize: () => true }, async () => {
-  return TResponse.json({ message: "Hello from Toapi!" });
-});
+export const GET = defineHandler(
+  { authorize: () => true, response: z.object({ message: z.string() }) },
+  async () => {
+    return TResponse.json({ message: "Hello from Toapi!" });
+  },
+);
 ```
 
 And register it in `src/api.ts`:

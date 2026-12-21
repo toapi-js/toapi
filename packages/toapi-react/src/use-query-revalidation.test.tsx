@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { createClient } from "@toapi/client";
 import type { Observable } from "@toapi/common";
 import {
@@ -30,8 +31,9 @@ function deferred<T>() {
 function setup() {
   const fetch = vi.fn(async () => Response.json("first"));
   const route = {
-    GET: defineHandler({ authorize: () => true }, async () =>
-      TResponse.json("first"),
+    GET: defineHandler(
+      { authorize: () => true, response: z.string() },
+      async () => TResponse.json("first"),
     ),
   };
   const api = defineApi()
@@ -193,10 +195,16 @@ describe("query identity during revalidation", () => {
     );
     const api = defineApi({ cache })
       .route("/item", {
-        GET: defineHandler({ authorize: () => true }, itemHandler),
+        GET: defineHandler(
+          { authorize: () => true, response: z.string() },
+          itemHandler,
+        ),
       })
       .route("/other", {
-        GET: defineHandler({ authorize: () => true }, otherHandler),
+        GET: defineHandler(
+          { authorize: () => true, response: z.string() },
+          otherHandler,
+        ),
       });
     const requestHandler = createRequestHandler(api);
     const logger = {

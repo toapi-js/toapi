@@ -33,11 +33,15 @@ By default the plugin looks for `src/api.ts` and expects it to export `api`:
 ```ts
 // src/api.ts
 import { defineApi, defineHandler, TResponse } from "@toapi/server";
+import { z } from "zod";
 
 export const api = defineApi().route("/hello", {
-  GET: defineHandler({ authorize: () => true }, async () => {
-    return TResponse.json({ message: "hello" });
-  }),
+  GET: defineHandler(
+    { authorize: () => true, response: z.object({ message: z.string() }) },
+    async () => {
+      return TResponse.json({ message: "hello" });
+    },
+  ),
 });
 ```
 

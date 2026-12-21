@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { InMemoryCache } from "@toapi/cache/in-memory-cache";
 import { describe, expect, test, vi } from "vitest";
 import { defineApi } from "./define-api.js";
@@ -30,18 +31,21 @@ describe("Hashed Tags", async () => {
     GET: defineHandler(
       {
         authorize: () => true,
+        response: z.void(),
       },
       respond,
     ),
     POST: defineHandler(
       {
         authorize: () => true,
+        response: z.void(),
       },
       respond,
     ),
     DELETE: defineHandler(
       {
         authorize: () => true,
+        response: z.void(),
       },
       respond,
     ),
@@ -49,6 +53,7 @@ describe("Hashed Tags", async () => {
     GET: defineHandler(
       {
         authorize: () => true,
+        response: z.void(),
       },
       respond,
     ),

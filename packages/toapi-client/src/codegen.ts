@@ -155,6 +155,10 @@ function contentType(content: any, indent: string) {
     (type) => type === "application/json" || type.endsWith("+json"),
   );
   if (json) return schemaType(content[json].schema, indent);
+  if (content["application/x-ndjson"]) {
+    const item = schemaType(content["application/x-ndjson"].schema, indent);
+    return `AsyncGenerator<${item}, void, unknown>`;
+  }
   if (content["text/plain"]) return "string";
   if (content["multipart/form-data"]) return "FormData";
   return "unknown";

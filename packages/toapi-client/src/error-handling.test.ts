@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import {
   createRequestHandler,
   defineApi,
@@ -18,8 +19,8 @@ describe("Error Handling", () => {
     error: vi.fn(),
   };
   const api = defineApi({ cache, logger: serverLogger }).route("/throws", {
-    GET: defineHandler({ authorize: () => true }, handler),
-    POST: defineHandler({ authorize: () => true }, handler),
+    GET: defineHandler({ authorize: () => true, response: z.never() }, handler),
+    POST: defineHandler({ authorize: () => true, response: z.never() }, handler),
   });
   const requestHandler = createRequestHandler(api);
   const clientLogger = {

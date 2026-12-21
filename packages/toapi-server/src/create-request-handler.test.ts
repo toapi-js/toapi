@@ -98,6 +98,7 @@ describe("createRequestHandler", () => {
         GET: defineHandler(
           {
             authorize: () => true,
+            response: z.never(),
           },
           () => {
             throw new Error("Unexpected error");
@@ -120,6 +121,7 @@ describe("createRequestHandler", () => {
             body: z.object({
               foo: z.string(),
             }),
+            response: z.void(),
           },
           async (req) => {
             await req.data();
@@ -163,7 +165,7 @@ describe("createRequestHandler", () => {
     const sut = createRequestHandler(
       defineApi({ cache: mockCache }).route("/", {
         GET: defineHandler(
-          { authorize: () => true },
+          { authorize: () => true, response: z.void() },
           async (req) => {
             await req.invalidate(["posts", "users"]);
             return new TResponse();
@@ -186,7 +188,12 @@ describe("createRequestHandler", () => {
     const sut = createRequestHandler(
       defineApi({ cache: new InMemoryCache(), logger: { error: vi.fn() } }).route(
         "/secret",
-        { GET: defineHandler({ authorize }, handler) },
+        {
+          GET: defineHandler(
+            { authorize, response: z.object({ secret: z.string() }) },
+            handler,
+          ),
+        },
       ),
     );
 
@@ -221,6 +228,7 @@ describe("createRequestHandler", () => {
         GET: defineHandler(
           {
             authorize: () => "foo",
+            response: z.object({ auth: z.string() }),
           },
           async (req) => {
             return TResponse.json({ auth: req.auth() });
@@ -239,8 +247,9 @@ describe("openapi.json route", () => {
       defineApi({ oas: { title: "My API", version: "1.2.3" } }).route(
         "/things",
         {
-          GET: defineHandler({ authorize: () => true }, async () =>
-            TResponse.json([]),
+          GET: defineHandler(
+            { authorize: () => true, response: z.array(z.never()) },
+            async () => TResponse.json([]),
           ),
         },
       ),
@@ -260,8 +269,9 @@ describe("openapi.json route", () => {
   test("falls through to 404 when oas config is not provided", async () => {
     const sut = createRequestHandler(
       defineApi().route("/things", {
-        GET: defineHandler({ authorize: () => true }, async () =>
-          TResponse.json([]),
+        GET: defineHandler(
+          { authorize: () => true, response: z.array(z.never()) },
+          async () => TResponse.json([]),
         ),
       }),
     );
@@ -274,8 +284,9 @@ describe("openapi.json route", () => {
   test("respects basePath", async () => {
     const sut = createRequestHandler(
       defineApi({ oas: { title: "T", version: "0.0.1" } }).route("/x", {
-        GET: defineHandler({ authorize: () => true }, async () =>
-          TResponse.json([]),
+        GET: defineHandler(
+          { authorize: () => true, response: z.array(z.never()) },
+          async () => TResponse.json([]),
         ),
       }),
       { basePath: "/api" },
@@ -289,8 +300,9 @@ describe("openapi.json route", () => {
   test("memoizes the spec across requests", async () => {
     const sut = createRequestHandler(
       defineApi({ oas: { title: "T", version: "0.0.1" } }).route("/x", {
-        GET: defineHandler({ authorize: () => true }, async () =>
-          TResponse.json([]),
+        GET: defineHandler(
+          { authorize: () => true, response: z.array(z.never()) },
+          async () => TResponse.json([]),
         ),
       }),
     );

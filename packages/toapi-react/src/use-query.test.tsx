@@ -18,6 +18,7 @@ describe("useQuery", () => {
       GET: defineHandler(
         {
           authorize: () => true,
+          response: z.object({ message: z.string() }),
         },
         async (req) => {
           return TResponse.json({ message: "No Query" });
@@ -31,6 +32,7 @@ describe("useQuery", () => {
           query: {
             q: z.string(),
           },
+          response: z.object({ message: z.string() }),
         },
         async (req) => {
           const { q } = req.query();
@@ -150,6 +152,7 @@ describe("useQuery", () => {
         GET: defineHandler(
           {
             authorize: () => true,
+            response: z.array(z.string()),
           },
           get,
         ),
@@ -159,6 +162,7 @@ describe("useQuery", () => {
             body: z.object({
               thing: z.string(),
             }),
+            response: z.null(),
           },
           post,
         ),

@@ -78,6 +78,7 @@ Path and query parameters arrive as strings. Their `params` and `query` schemas 
       authorize: () => true,
       // `{ "type": "integer", "minimum": 0 }` in the document
       params: { id: z.coerce.number().pipe(z.int().min(0)) },
+      response: User,
     },
     async (req) => {
       const { id } = req.params(); // number

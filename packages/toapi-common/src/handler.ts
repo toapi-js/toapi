@@ -4,7 +4,9 @@ import type { TResponse } from "./t-response.js";
 
 export type HandlerFn<Response, AuthData, Params, Query, Body> = (
   request: TRequest<AuthData, Params, Query, Body>
-) => Promise<TResponse<Response>>;
+) => Promise<
+  TResponse<Response> | TResponse<AsyncGenerator<Response, void, unknown>>
+>;
 
 export type Handler<
   Response,

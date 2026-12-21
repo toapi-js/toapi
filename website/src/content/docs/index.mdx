@@ -22,7 +22,8 @@ Define your API:
 export const api = defineApi()
   .route("/greeting", {
     GET: defineHandler({
-      authorize: loggedInUsers
+      authorize: loggedInUsers,
+      response: z.object({ message: z.string() })
     }, async (req) => {
       return TResponse.json({ message: `Hello, ${req.auth().name}`})
     })
@@ -43,7 +44,8 @@ Toapi solves this problem by introducing server-managed tags for invalidating ca
 
 ```ts
 export const GET = defineHandler({
-  authorize: loggedInUsers
+  authorize: loggedInUsers,
+  response: z.object({ users: z.array(userSchema) })
 }, async req => {
   const users = sql`SELECT * FROM users`
   return TResponse.json({ users }, { cache: { tags: ['users'] }})
@@ -51,7 +53,8 @@ export const GET = defineHandler({
 
 export const POST = defineHandler({
   authorize: admins,
-  body: userSchema
+  body: userSchema,
+  response: z.object({ userCount: z.number() })
 }, async req => {
   const user = await req.data()
   sql`INSERT INTO users (name, email) VALUES (${user.name}, ${user.email})`

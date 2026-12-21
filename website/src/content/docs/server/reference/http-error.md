@@ -36,6 +36,7 @@ export const GET = defineHandler(
       if (!token) throw new HttpError(401, "Unauthorized");
       return verify(token);
     },
+    response: z.object({ ok: z.boolean() }),
   },
   async () => TResponse.json({ ok: true }),
 );
@@ -45,7 +46,7 @@ export const GET = defineHandler(
 
 ```ts
 export const GET = defineHandler(
-  { authorize: () => true, params: { id: z.string() } },
+  { authorize: () => true, params: { id: z.string() }, response: Book },
   async (req) => {
     const book = await db.books.find(req.params().id);
     if (!book) throw new HttpError(404, "Book not found");

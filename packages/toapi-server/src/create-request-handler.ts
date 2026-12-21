@@ -4,7 +4,7 @@ import {
   OPENAPI_ROUTE,
   SESSION_COOKIE_NAME,
 } from "@toapi/common";
-import { HttpError } from "@toapi/common";
+import { HttpError, isNdjson } from "@toapi/common";
 import type { MaybePromise } from "@toapi/common";
 import type { Path as BasePath } from "@toapi/common";
 import type { BaseRoute } from "@toapi/common";
@@ -360,7 +360,8 @@ export async function executeHandler<Body>(
   req: TRequest<any, any, any, Body>,
 ) {
   const res = await handler.handler(req);
-  if (handler.schema.response) {
+  // streamed items are described by the schema, but not validated
+  if (!isNdjson(handler.schema.response)) {
     await handler.schema.response.parseAsync(res.data);
   }
   return res;
