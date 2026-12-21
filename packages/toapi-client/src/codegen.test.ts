@@ -158,3 +158,23 @@ test("schema names that collide fail", () => {
     }),
   ).toThrow("both map to the type name `UserGroup`");
 });
+
+test("NDJSON responses are async generators of their items", () => {
+  const types = generateTypes({
+    openapi: "3.2.0",
+    paths: {
+      "/things": {
+        get: {
+          responses: {
+            "200": {
+              content: {
+                "application/x-ndjson": { itemSchema: { type: "string" } },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(types).toContain("response: AsyncGenerator<string, void, unknown>;");
+});

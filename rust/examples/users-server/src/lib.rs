@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use toapi_cache::InMemoryCache;
 use toapi_server::{
-    Api, Auth, Cached, Generators, HttpError, Invalidates, OperationDoc, OperationInput, Public,
-    get,
+    Api, Auth, Cached, Generators, HttpError, Invalidates, Ndjson, OperationDoc, OperationInput,
+    Public, get,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -100,6 +100,25 @@ async fn list_users(
     Cached::new(users.values().take(limit).cloned().collect()).tags(["users"])
 }
 
+/// The users as NDJSON, one per line, like `TResponse.ndjson` in the
+/// TypeScript server.
+async fn stream_users(
+    _: Auth<Public>,
+    State(state): State<AppState>,
+    Query(query): Query<ListUsersQuery>,
+) -> Cached<Ndjson<User>> {
+    let limit = query.limit.map_or(usize::MAX, |limit| limit as usize);
+    let users: Vec<User> = state
+        .users
+        .lock()
+        .unwrap()
+        .values()
+        .take(limit)
+        .cloned()
+        .collect();
+    Cached::new(Ndjson::new(futures::stream::iter(users))).tags(["users"])
+}
+
 async fn get_user(
     _: Auth<Public>,
     State(state): State<AppState>,
@@ -156,6 +175,7 @@ pub fn api() -> Api<AppState> {
     Api::new("Users", "1.0.0")
         .cache(Arc::new(InMemoryCache::new()))
         .route("/users", get(list_users).post(create_user))
+        .route("/users/stream", get(stream_users))
         .route(
             "/users/{id}",
             get(get_user).put(update_user).delete(delete_user),

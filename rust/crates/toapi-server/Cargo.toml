@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 toapi-core.workspace = true
+async-stream.workspace = true
 axum.workspace = true
 bytes.workspace = true
 futures.workspace = true

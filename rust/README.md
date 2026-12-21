@@ -114,9 +114,43 @@ server:
 - `.hash_secret(..)`, `.throttle(..)`, `.keepalive(..)` and
   `.invalidation_filter(..)` configure the invalidation stream.
 
+### Streamed responses
+
+`Ndjson<T>` streams a response as NDJSON (`application/x-ndjson`, one JSON
+value per line), the same wire format as `TResponse.ndjson` in the
+TypeScript server. It goes inside `Cached` or `Invalidates`:
+
+```rust
+async fn stream_users(_: Auth<Public>, State(state): State<AppState>) -> Cached<Ndjson<User>> {
+    Cached::new(Ndjson::new(state.users_stream())).tags(["users"])
+}
+```
+
+- `Ndjson::new` takes a `Stream<Item = T>`, `Ndjson::try_new` a
+  `Stream<Item = Result<T, E>>`. An error, or an item that fails to
+  serialize, cuts the response off, so the client sees a failed stream
+  rather than a short one.
+- A tagged streamed GET goes out as it is produced and is stored in the
+  cache once it ended; a cut off one isn't stored. Cache hits are replayed
+  as NDJSON.
+- The OpenAPI document describes it as `application/x-ndjson` with `T` as
+  its `itemSchema` (OpenAPI 3.2's sequential media types).
+
+The generated client turns such operations into `Streaming` requests:
+awaiting the call resolves to a `ResponseStream<T>` once the response
+started. Streams aren't cached or watchable; a streamed mutation invalidates
+its tags when its response starts.
+
+```rust
+let mut users = api.users.stream.get().await?;
+while let Some(user) = users.next().await {
+    println!("{}", user?.name);
+}
+```
+
 ## OpenAPI
 
-`api().openapi()` returns the OpenAPI 3.1 document. The example commits it as
+`api().openapi()` returns the OpenAPI 3.2 document. The example commits it as
 `openapi.json` and checks it with a test:
 
 ```sh
@@ -262,4 +296,4 @@ and the TypeScript client against both servers (`examples/users/tests`).
 
 - Redis/Postgres caches (implement `Cache`), for caching across server
   processes.
-- NDJSON streaming responses, multipart bodies, array query parameters.
+- Multipart bodies, array query parameters.

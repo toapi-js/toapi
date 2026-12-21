@@ -7,7 +7,10 @@
 //!   implements `toapi_client::Request`
 //! - `GetUsersByIdQuery`: the query parameters
 //! - `PutUsersByIdRequestBody`: the request body
-//! - `GetUsersByIdResponseBody`: the response body
+//! - `GetUsersByIdResponseBody`: the response body, or the type of its
+//!   items when it's streamed as NDJSON (`application/x-ndjson` with an
+//!   `itemSchema`); such requests are `toapi_client::Streaming` and their
+//!   calls resolve to a stream instead of being cached and watchable
 //! - `GetUsersByIdCall`: a builder for the request (see below)
 //!
 //! plus a type per `components/schemas` entry. The names come from
@@ -559,8 +562,12 @@ impl Generator {
 
         let response_name = toapi_core::response_body_type_name(&name);
         let response_origin = format!("{origin} response body");
-        match success_schema(operation) {
-            Some(schema) => self.named_type(&response_name, schema, &response_origin)?,
+        let response = success_response(operation);
+        let stream = matches!(response, Some(Response::Stream(_)));
+        match response {
+            Some(Response::Json(schema) | Response::Stream(schema)) => {
+                self.named_type(&response_name, schema, &response_origin)?
+            }
             None => {
                 let ident = format_ident!("{}", response_name);
                 self.define(
@@ -580,7 +587,9 @@ impl Generator {
         let ident = format_ident!("{}", request_name);
         let response_ident = format_ident!("{}", response_name);
         let method_ident = format_ident!("{}", method.to_uppercase());
-        let kind = if toapi_core::is_query_method(method) {
+        let kind = if stream {
+            quote!(Streaming)
+        } else if toapi_core::is_query_method(method) {
             quote!(Query)
         } else {
             quote!(Mutation)
@@ -592,6 +601,7 @@ impl Generator {
             path_params: operation_path_params,
             query: operation_query,
             body: operation_body,
+            stream,
         });
 
         let doc = format!(" `{} {path}`", method.to_uppercase());
@@ -632,17 +642,33 @@ fn optional(inner: Ty) -> Ty {
     }
 }
 
-/// The JSON schema of the first 2xx response.
-fn success_schema(operation: &Value) -> Option<&Value> {
+/// The body of a success response.
+enum Response<'a> {
+    /// `application/json`, with its schema.
+    Json(&'a Value),
+    /// `application/x-ndjson`, with the schema of its items.
+    Stream(&'a Value),
+}
+
+/// The body of the first 2xx response that has one. An NDJSON body is
+/// described by OpenAPI 3.2's `itemSchema`; without one, its items are
+/// `serde_json::Value`s.
+fn success_response(operation: &Value) -> Option<Response<'_>> {
+    static ANY: Value = Value::Bool(true);
     let responses = operation.get("responses")?.as_object()?;
     let mut codes: Vec<&String> = responses
         .keys()
         .filter(|code| code.starts_with('2'))
         .collect();
     codes.sort();
-    codes
-        .into_iter()
-        .find_map(|code| responses[code].pointer("/content/application~1json/schema"))
+    codes.into_iter().find_map(|code| {
+        let content = responses[code].get("content")?;
+        if let Some(schema) = content.pointer("/application~1json/schema") {
+            return Some(Response::Json(schema));
+        }
+        let ndjson = content.get(toapi_core::NDJSON_CONTENT_TYPE)?;
+        Some(Response::Stream(ndjson.get("itemSchema").unwrap_or(&ANY)))
+    })
 }
 
 #[cfg(test)]
@@ -706,6 +732,39 @@ mod tests {
         ] {
             assert!(code.contains(expected), "missing `{expected}` in\n{code}");
         }
+    }
+
+    #[test]
+    fn ndjson_responses_are_streamed() {
+        let spec = json!({
+            "openapi": "3.2.0",
+            "paths": {
+                "/users/stream": { "get": { "responses": { "200": { "content": {
+                    "application/x-ndjson": { "itemSchema": { "$ref": "#/components/schemas/User" } }
+                } } } } },
+                "/events": { "post": { "responses": { "200": { "content": {
+                    "application/x-ndjson": {}
+                } } } } }
+            },
+            "components": { "schemas": { "User": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            } } }
+        });
+        let code = generate(&spec).unwrap();
+        for expected in [
+            "pub type GetUsersStreamResponseBody = User;",
+            "pub type PostEventsResponseBody = ::toapi_client::__private::serde_json::Value;",
+            "type Kind = ::toapi_client::Streaming;",
+        ] {
+            assert!(code.contains(expected), "missing `{expected}` in\n{code}");
+        }
+        assert_eq!(code.matches("::toapi_client::StreamCall<").count(), 4);
+        assert!(
+            !code.contains("pub fn watch("),
+            "streams aren't watchable:\n{code}"
+        );
     }
 
     #[test]

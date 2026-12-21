@@ -6,7 +6,7 @@
 //!     .route("/users", get(list_users).post(create_user))
 //!     .route("/users/{id}", get(get_user).put(update_user));
 //!
-//! let openapi = api.openapi();                  // serde_json::Value, OpenAPI 3.1
+//! let openapi = api.openapi();                  // serde_json::Value, OpenAPI 3.2
 //! let router = api.into_router().with_state(state);
 //! ```
 //!
@@ -20,6 +20,9 @@
 //!   before the handler.
 //! - POST/PUT/PATCH/DELETE handlers return [`Invalidates<T>`]: the tags are
 //!   published to every connected client over the invalidation stream.
+//! - Either can carry a [`Ndjson`] stream instead of a JSON value, which is
+//!   sent as `application/x-ndjson`, one JSON value per line, like
+//!   `TResponse.ndjson` in the TypeScript server.
 //! - Every extractor a handler takes implements [`OperationInput`], which is
 //!   how the request schema ends up in the OpenAPI document.
 //!
@@ -42,7 +45,7 @@ pub use cache::{PubSub, RequestCache};
 pub use error::HttpError;
 pub use handler::{DocumentedHandler, HandlerOutput, MutationKind, QueryKind};
 pub use openapi::{Generators, OperationDoc, OperationInput};
-pub use response::{Cached, Invalidates};
+pub use response::{BoxError, Cached, Invalidates, Ndjson};
 
 pub use schemars;
 pub use toapi_core::{Cache, CacheEntry, Invalidation, Lookup};

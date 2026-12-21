@@ -84,6 +84,31 @@ export const api = defineApi({
       },
     ),
   })
+  // before `/users/:id`, which would match it too
+  .route("/users/stream", {
+    GET: defineHandler(
+      {
+        authorize: () => true,
+        query: {
+          limit: z.coerce
+            .number()
+            .pipe(z.int().min(0))
+            .optional()
+            .meta({ description: "Maximum number of users to return." }),
+        },
+        stream: User,
+      },
+      async (req) => {
+        const { limit = Infinity } = req.query();
+        const list = Array.from(users.values()).slice(0, limit);
+        // the users as NDJSON, one per line, like the Rust server's `Ndjson`
+        async function* stream() {
+          yield* list;
+        }
+        return TResponse.ndjson(stream(), { cache: { tags: ["users"] } });
+      },
+    ),
+  })
   .route("/users/:id", {
     GET: defineHandler(
       { authorize: () => true, params, response: User },

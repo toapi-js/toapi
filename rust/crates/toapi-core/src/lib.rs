@@ -15,6 +15,9 @@ pub use cache::{BoxFuture, Cache, CacheEntry, Invalidation, Lookup};
 pub const TAGS_HEADER: &str = "X-TAPI-Tags";
 pub const EXPIRES_AT_HEADER: &str = "X-TAPI-Expires-At";
 pub const TAGS_CONTENT_TYPE: &str = "text/tapi-tags";
+/// The content type of streamed responses: one JSON value per line, like
+/// `TResponse.ndjson` in the TypeScript server.
+pub const NDJSON_CONTENT_TYPE: &str = "application/x-ndjson";
 pub const SESSION_COOKIE_NAME: &str = "__tapi-session";
 pub const INVALIDATIONS_ROUTE: &str = "/__tapi/invalidations";
 pub const OPENAPI_ROUTE: &str = "/__tapi/openapi.json";

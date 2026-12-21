@@ -18,7 +18,7 @@ npm install @toapi/server zod
 - **Type-safe by construction** — the shape you build with [`defineApi`](/toapi/server/reference/define-api/) is inferred into a single TypeScript type that the client consumes directly. No codegen, no compile step.
 - **Auth by default** — every handler defined with [`defineHandler`](/toapi/server/reference/define-handler/) must supply an `authorize` function, making it nearly impossible to ship an unauthenticated endpoint by accident.
 - **Built-in validation** — request `params`, `query`, and `body`, plus the `response`, are validated with [Zod](https://zod.dev/). Define the schema once and get types and runtime validation together.
-- **Automatic OpenAPI** — an OpenAPI 3.1 document is generated from your route definitions. Pass `oas: { title, version }` to `defineApi` to serve it at `<basePath>/__tapi/openapi.json`.
+- **Automatic OpenAPI** — an OpenAPI 3.2 document is generated from your route definitions. Pass `oas: { title, version }` to `defineApi` to serve it at `<basePath>/__tapi/openapi.json`.
 - **Tag-based caching** — responses can carry cache `tags` and a `ttl`, driving invalidation across the server, service worker, and client cache layers.
 
 ## Quick start
@@ -80,7 +80,7 @@ With [`@toapi/vite-plugin`](/toapi/vite-plugin/), `openapi.json` and its types a
 - [`createRequestHandler`](/toapi/server/reference/create-request-handler/) — turn an API definition into a Web-standard request handler (the primary server entry point).
 - [`defineApi`](/toapi/server/reference/define-api/) — build the typed map of your routes.
 - [`defineHandler`](/toapi/server/reference/define-handler/) — implement a single endpoint with validation and auth.
-- [`generateOpenAPISchema`](/toapi/server/reference/generate-openapi-schema/) — produce an OpenAPI 3.1 document from your API.
+- [`generateOpenAPISchema`](/toapi/server/reference/generate-openapi-schema/) — produce an OpenAPI 3.2 document from your API.
 - [`streamRevalidatedTags`](/toapi/server/reference/stream-revalidated-tags/) — expose the long-polling invalidation stream.
 - [`TResponse`](/toapi/server/reference/t-response/) — the response helper returned from handlers.
 - [`TRequest`](/toapi/server/reference/t-request/) — the enhanced request passed into handlers.

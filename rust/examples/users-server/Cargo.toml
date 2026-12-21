@@ -9,6 +9,7 @@ publish = false
 toapi-cache.workspace = true
 toapi-server.workspace = true
 axum.workspace = true
+futures.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

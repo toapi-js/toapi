@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use crate::{
     auth::Auth,
     openapi::{Generators, OperationDoc, OperationInput},
-    response::{Cached, Invalidates},
+    response::{Cached, Invalidates, Ndjson},
 };
 
 /// Marker for GET handlers.
@@ -15,10 +15,11 @@ pub struct QueryKind;
 pub struct MutationKind;
 
 /// The return type of a handler of kind `K`: [`Cached<T>`] for queries and
-/// [`Invalidates<T>`] for mutations, optionally wrapped in a `Result`.
+/// [`Invalidates<T>`] for mutations, optionally wrapped in a `Result`. `T` is
+/// a [`Ndjson`] stream for streamed responses.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a valid return type for this handler",
-    note = "GET handlers return `Cached<T>`, POST/PUT/PATCH/DELETE handlers return `Invalidates<T>` (optionally wrapped in `Result<_, E: IntoResponse>`)"
+    note = "GET handlers return `Cached<T>`, POST/PUT/PATCH/DELETE handlers return `Invalidates<T>` (optionally wrapped in `Result<_, E: IntoResponse>`), with `T: Serialize + JsonSchema` or `T = Ndjson<Item>`"
 )]
 pub trait HandlerOutput<K> {
     fn document(op: &mut OperationDoc, generators: &mut Generators);
@@ -33,6 +34,20 @@ impl<T: JsonSchema> HandlerOutput<QueryKind> for Cached<T> {
 impl<T: JsonSchema> HandlerOutput<MutationKind> for Invalidates<T> {
     fn document(op: &mut OperationDoc, generators: &mut Generators) {
         op.response = Some(generators.components.subschema_for::<T>());
+    }
+}
+
+impl<T: JsonSchema> HandlerOutput<QueryKind> for Cached<Ndjson<T>> {
+    fn document(op: &mut OperationDoc, generators: &mut Generators) {
+        op.response = Some(generators.components.subschema_for::<T>());
+        op.stream = true;
+    }
+}
+
+impl<T: JsonSchema> HandlerOutput<MutationKind> for Invalidates<Ndjson<T>> {
+    fn document(op: &mut OperationDoc, generators: &mut Generators) {
+        op.response = Some(generators.components.subschema_for::<T>());
+        op.stream = true;
     }
 }
 

@@ -132,6 +132,22 @@ for (const [serverName, server] of Object.entries(servers) as [
           await expect(api.users.get()).resolves.toHaveLength(2);
         });
 
+        test("streamed responses", async () => {
+          const { client } = await setup();
+          const api = client("alice");
+          const dora = await api.users.post({ name: "Dora", role: "member" });
+          const eve = await api.users.post({ name: "Eve", role: "member" });
+
+          const users = await api.users.stream.get();
+          await expect(Array.fromAsync(users)).resolves.toEqual([dora, eve]);
+          const limited = await api.users.stream.get({ limit: 1 });
+          await expect(Array.fromAsync(limited)).resolves.toEqual([dora]);
+
+          // a client with an empty cache gets the server's cached stream
+          const cached = await client("bob").users.stream.get();
+          await expect(Array.fromAsync(cached)).resolves.toEqual([dora, eve]);
+        });
+
         test("an unauthorized mutation is a 401", async () => {
           const { client } = await setup();
           const error = await client()

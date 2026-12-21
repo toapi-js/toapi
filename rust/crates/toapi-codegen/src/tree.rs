@@ -36,6 +36,8 @@ pub(crate) struct Operation {
     /// The query struct and its fields.
     pub query: Option<(Ident, Vec<Field>)>,
     pub body: Option<Body>,
+    /// Whether the response is streamed as NDJSON.
+    pub stream: bool,
 }
 
 #[derive(Default)]
@@ -486,12 +488,15 @@ impl Generator {
         });
 
         let bounds = quote!(#(#generics: ::toapi_client::state::IsSet),*);
-        let call_ty = if toapi_core::is_query_method(&operation.method) {
+        let call_ty = if operation.stream {
+            quote!(::toapi_client::StreamCall<#request>)
+        } else if toapi_core::is_query_method(&operation.method) {
             quote!(::toapi_client::QueryCall<#request>)
         } else {
             quote!(::toapi_client::MutationCall<#request>)
         };
-        let watch = toapi_core::is_query_method(&operation.method).then(|| {
+        let watchable = toapi_core::is_query_method(&operation.method) && !operation.stream;
+        let watch = watchable.then(|| {
             quote! {
                 /// A stream of responses: the current one, and a new one every
                 /// time the response is invalidated.

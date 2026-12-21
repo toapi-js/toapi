@@ -253,7 +253,7 @@ impl<S: Clone + Send + Sync + 'static> Api<S> {
         self
     }
 
-    /// The OpenAPI 3.1 document of the API.
+    /// The OpenAPI 3.2 document of the API.
     pub fn openapi(&self) -> serde_json::Value {
         let mut generators = Generators::new();
         let mut operations = Vec::new();

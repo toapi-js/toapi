@@ -16,7 +16,9 @@ use axum::{
 };
 use serde::Deserialize;
 use toapi_cache::InMemoryCache;
-use toapi_server::{Api, Auth, Cached, HttpError, Invalidates, OperationInput, Public, get};
+use toapi_server::{
+    Api, Auth, Cached, HttpError, Invalidates, Ndjson, OperationInput, Public, get,
+};
 use tower::ServiceExt;
 
 #[derive(Clone, Default)]
@@ -102,6 +104,17 @@ async fn greeting(
     Cached::new(text).tags(["greeting"])
 }
 
+async fn streamed(_: Auth<Public>, State(calls): State<Calls>) -> Cached<Ndjson<usize>> {
+    let call = calls.next();
+    Cached::new(Ndjson::new(futures::stream::iter([call, call * 10]))).tags(["counter"])
+}
+
+async fn broken_stream(_: Auth<Public>, State(calls): State<Calls>) -> Cached<Ndjson<usize>> {
+    calls.next();
+    let items = futures::stream::iter([Ok(1), Err(std::io::Error::other("lost the database"))]);
+    Cached::new(Ndjson::try_new(items)).tags(["counter"])
+}
+
 async fn bump(_: Auth<Public>) -> Invalidates<()> {
     Invalidates::new(()).tags(["counter"])
 }
@@ -117,6 +130,8 @@ fn router(calls: Calls) -> Router {
         .route("/me", get(me))
         .route("/me/tagged", get(me_tagged))
         .route("/greeting", get(greeting))
+        .route("/stream", get(streamed))
+        .route("/stream/broken", get(broken_stream))
         .into_router()
         .with_state(calls)
 }
@@ -275,4 +290,59 @@ async fn auth_is_tracked_per_request() {
         "\"hello bob\""
     );
     assert_eq!(calls.count(), 3);
+}
+
+#[tokio::test]
+async fn streams_are_ndjson_and_cached_once_they_ended() {
+    let calls = Calls::default();
+    let router = router(calls.clone());
+
+    let first = send(&router, "GET", "/stream", None).await;
+    assert_eq!(first.headers["content-type"], "application/x-ndjson");
+    assert_eq!(first.headers["x-tapi-tags"], "counter");
+    assert_eq!(first.body, "1\n10\n");
+
+    let second = send(&router, "GET", "/stream", None).await;
+    assert_eq!(calls.count(), 1);
+    assert_eq!(second.headers["content-type"], "application/x-ndjson");
+    assert_eq!(second.headers["x-tapi-tags"], "counter");
+    assert_eq!(second.body, first.body);
+
+    send(&router, "POST", "/tagged", None).await;
+    assert_eq!(send(&router, "GET", "/stream", None).await.body, "2\n20\n");
+}
+
+#[tokio::test]
+async fn failed_streams_are_cut_off_and_not_cached() {
+    let calls = Calls::default();
+    let router = router(calls.clone());
+    for _ in 0..2 {
+        let res = router
+            .clone()
+            .oneshot(Request::get("/stream/broken").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(calls.count(), 2);
+}
+
+#[test]
+fn streams_are_documented_with_an_item_schema() {
+    let document = Api::<Calls>::new("Test", "1.0.0")
+        .route("/stream", get(streamed))
+        .openapi();
+    assert_eq!(document["openapi"], "3.2.0");
+    assert_eq!(
+        document["paths"]["/stream"]["get"]["responses"]["200"]["content"],
+        serde_json::json!({
+            "application/x-ndjson": {
+                "itemSchema": { "format": "uint", "minimum": 0, "type": "integer" }
+            }
+        })
+    );
 }

@@ -33,6 +33,13 @@
 //!
 //! ```compile_fail
 //! # fn f(api: users_client::Api) {
+//! // streamed responses aren't cached, so they can't be watched
+//! api.users.stream.get().watch();
+//! # }
+//! ```
+//!
+//! ```compile_fail
+//! # fn f(api: users_client::Api) {
 //! // `Client::call` returns a `MutationCall` for mutations, which has no `watch`
 //! api.client().call(users_client::DeleteUsersByIdRequest { id: 1 }).watch();
 //! # }
@@ -49,6 +56,9 @@
 //! let ada = users_client::NewUser { name: "Ada".into(), role: Role::Admin };
 //! api.users.post().body(ada).await;
 //! api.client().call(users_client::GetUsersByIdRequest { id: 1 }).watch();
+//! // a streamed response resolves to a stream of users
+//! let users: toapi_client::ResponseStream<users_client::User> =
+//!     api.users.stream.get().limit(10).await.unwrap();
 //! # }
 //! ```
 

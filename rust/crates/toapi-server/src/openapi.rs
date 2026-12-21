@@ -8,6 +8,8 @@ use axum::{
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
 
+use toapi_core::NDJSON_CONTENT_TYPE;
+
 use crate::cache::RequestCache;
 
 /// Schema generators used while building the OpenAPI document.
@@ -39,7 +41,11 @@ pub struct OperationDoc {
     pub path: Option<Schema>,
     pub query: Option<Schema>,
     pub body: Option<Schema>,
+    /// The success response body, or the type of its items when `stream`
+    /// is set.
     pub response: Option<Schema>,
+    /// Whether the response is streamed as NDJSON, one `response` per line.
+    pub stream: bool,
     /// Additional responses keyed by status code, e.g. `"401"`.
     pub responses: BTreeMap<String, Value>,
 }
@@ -178,7 +184,12 @@ pub(crate) fn build_document(
         let mut responses: Map<String, Value> = doc.responses.into_iter().collect();
         let mut ok = json!({ "description": "OK" });
         if let Some(schema) = &doc.response {
-            ok["content"] = json!({ "application/json": { "schema": schema } });
+            ok["content"] = if doc.stream {
+                // OpenAPI 3.2's sequential media types: the schema of each line
+                json!({ NDJSON_CONTENT_TYPE: { "itemSchema": schema } })
+            } else {
+                json!({ "application/json": { "schema": schema } })
+            };
         }
         responses.insert("200".into(), ok);
         operation.insert("responses".into(), Value::Object(responses));
@@ -196,7 +207,7 @@ pub(crate) fn build_document(
 
     let schemas = generators.components.take_definitions(true);
     let mut document = json!({
-        "openapi": "3.1.0",
+        "openapi": "3.2.0",
         "info": { "title": title, "version": version },
         "paths": paths,
     });

@@ -1446,6 +1446,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "axum",
+ "bytes",
  "dashmap",
  "futures",
  "gloo-timers",
@@ -1499,6 +1500,7 @@ dependencies = [
 name = "toapi-server"
 version = "0.1.0"
 dependencies = [
+ "async-stream",
  "axum",
  "bytes",
  "futures",
@@ -1695,6 +1697,7 @@ name = "users-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures",
  "schemars",
  "serde",
  "serde_json",

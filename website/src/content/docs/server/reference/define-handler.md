@@ -49,6 +49,7 @@ An object defining the input validation, authorization logic, and response shape
 | `query` | `Record<string, ZodType>` | Optional. A map of Zod schemas validating query-string parameters. |
 | `body` | `ZodType` | Optional. Zod schema validating the JSON request body, parsed and validated lazily by `req.data()`. |
 | `response` | `ZodType` | Optional. Zod schema describing the success response. Validated at runtime after the handler returns, and used to describe the `200` response in the generated [OpenAPI document](/toapi/server/reference/generate-openapi-schema/). |
+| `stream` | `ZodType` | Optional, instead of `response`. Zod schema of the items a [`TResponse.ndjson`](/toapi/server/reference/t-response/#tresponsendjsongen-init) handler streams. The handler must then stream items of that type, and the [OpenAPI document](/toapi/server/reference/generate-openapi-schema/) describes the response as `application/x-ndjson` with the schema as its `itemSchema`, which the TypeScript and Rust clients turn into a stream of items. |
 
 :::note
 `params` and `query` are supplied as **maps of Zod schemas** (e.g. `{ id: z.string() }`), not a single `z.object({...})`. Toapi composes them into an object schema internally.
