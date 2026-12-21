@@ -83,7 +83,7 @@ describe("OpenAPI", () => {
     });
 
     expect(spec).toEqual({
-      openapi: "3.1.1",
+      openapi: "3.2.0",
       info: { title: "Widgets API", version: "1.0.0" },
       paths: {
         "/widgets/{id}": {
@@ -198,6 +198,32 @@ describe("OpenAPI", () => {
         { name: "id", in: "path", required: true, schema: { type: "string" } },
       ],
       responses: { "200": { description: "OK" } },
+    });
+  });
+
+  test("streamed responses are NDJSON with an itemSchema", async () => {
+    const Thing = z.object({ id: z.string() }).meta({ id: "Thing" });
+    const api = defineApi().route("/things", {
+      GET: defineHandler(
+        { authorize: () => true, stream: Thing },
+        async () => {
+          async function* things() {
+            yield { id: "a" };
+          }
+          return TResponse.ndjson(things());
+        },
+      ),
+    });
+    const spec = await generateOpenAPISchema(api);
+    expect(spec.paths?.["/things"]?.get?.responses).toEqual({
+      "200": {
+        description: "OK",
+        content: {
+          "application/x-ndjson": {
+            itemSchema: { $ref: "#/components/schemas/Thing" },
+          },
+        },
+      },
     });
   });
 });

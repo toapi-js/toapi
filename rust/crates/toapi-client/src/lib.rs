@@ -36,6 +36,18 @@
 //!   callback that refetches its URL and pushes the result to the stream;
 //!   publishing awaits all callbacks, so a mutation resolves once the
 //!   watched queries it invalidated were refetched.
+//!
+//! Streamed responses (`application/x-ndjson`, one JSON value per line, as
+//! sent by `Cached<Ndjson<T>>` or `TResponse.ndjson`) aren't cached: awaiting
+//! the call resolves to a [`ResponseStream`] of the items once the response
+//! started.
+//!
+//! ```ignore
+//! let mut users = api.users.stream().get().await?;
+//! while let Some(user) = users.next().await {
+//!     println!("{}", user?.name);
+//! }
+//! ```
 
 mod cache;
 mod client;
@@ -45,9 +57,9 @@ mod request;
 mod rt;
 mod stream;
 
-pub use client::{Client, ClientBuilder, MutationCall, QueryCall};
+pub use client::{Client, ClientBuilder, MutationCall, QueryCall, ResponseStream, StreamCall};
 pub use error::Error;
-pub use request::{Kind, Mutation, Query, Request};
+pub use request::{Kind, Mutation, Query, Request, Streaming};
 pub use reqwest::Method;
 pub use toapi_macros::generate;
 

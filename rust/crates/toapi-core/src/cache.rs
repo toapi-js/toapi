@@ -22,8 +22,10 @@ pub struct Invalidation {
 /// A cached GET response.
 #[derive(Debug, Clone)]
 pub struct CacheEntry {
-    /// The JSON body.
+    /// The body: JSON, or NDJSON for a streamed response.
     pub body: Bytes,
+    /// The `Content-Type` of the body, replayed with it.
+    pub content_type: String,
     /// The tags the response depends on, before hashing.
     pub tags: Vec<String>,
     /// When clients should consider the response stale (milliseconds since

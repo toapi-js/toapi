@@ -1,9 +1,9 @@
 ---
 title: "generateOpenAPISchema"
-description: "Generate an OpenAPI 3.1 document from your Toapi definition for documentation tools and cross-language SDKs."
+description: "Generate an OpenAPI 3.2 document from your Toapi definition for documentation tools and cross-language SDKs."
 ---
 
-The `generateOpenAPISchema` function generates an OpenAPI 3.1 specification from your [`defineApi`](/toapi/server/reference/define-api/) definition. This is useful for generating documentation (like Swagger UI) or client SDKs for other languages.
+The `generateOpenAPISchema` function generates an OpenAPI 3.2 specification from your [`defineApi`](/toapi/server/reference/define-api/) definition. This is useful for generating documentation (like Swagger UI) or client SDKs for other languages.
 
 :::tip
 You usually do not need to call this by hand. Pass `oas: { title, version }` to [`defineApi`](/toapi/server/reference/define-api/) and [`createRequestHandler`](/toapi/server/reference/create-request-handler/) serves the generated document at `<basePath>/__tapi/openapi.json` automatically.

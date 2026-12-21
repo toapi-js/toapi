@@ -55,6 +55,16 @@ export const GET = defineHandler({ authorize: () => true }, async () => {
 });
 ```
 
+Pass the item schema as `stream` in the handler's schema so the [OpenAPI document](/toapi/server/reference/generate-openapi-schema/) describes the response (`application/x-ndjson` with an `itemSchema`) and clients built from it, including the Rust client, get a typed stream:
+
+```ts
+export const GET = defineHandler(
+  { authorize: () => true, stream: Item },
+  async () => TResponse.ndjson(streamItems()),
+);
+```
+
+
 ### `TResponse.void(init?)`
 
 Creates an empty response with no body (sets the `Content-Length: 0` header). Its `data` resolves to `undefined`.

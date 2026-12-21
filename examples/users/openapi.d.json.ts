@@ -30,6 +30,16 @@ export type Routes = {
       response: User;
     };
   };
+  "/users/stream": {
+    get: {
+      params: {};
+      query: {
+        /** Maximum number of users to return. */
+        limit?: number;
+      };
+      response: AsyncGenerator<User, void, unknown>;
+    };
+  };
   "/users/{id}": {
     get: {
       params: {

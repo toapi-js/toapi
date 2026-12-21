@@ -155,6 +155,11 @@ function contentType(content: any, indent: string) {
     (type) => type === "application/json" || type.endsWith("+json"),
   );
   if (json) return schemaType(content[json].schema, indent);
+  if (content["application/x-ndjson"]) {
+    // OpenAPI 3.2's sequential media types describe each line
+    const item = content["application/x-ndjson"].itemSchema;
+    return `AsyncGenerator<${item ? schemaType(item, indent) : "unknown"}, void, unknown>`;
+  }
   if (content["text/plain"]) return "string";
   if (content["multipart/form-data"]) return "FormData";
   return "unknown";

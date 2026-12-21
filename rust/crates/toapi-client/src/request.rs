@@ -1,14 +1,17 @@
 use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Client, Error, MutationCall, QueryCall};
+use crate::{Client, Error, MutationCall, QueryCall, StreamCall};
 
 /// A request to one route and method of the API. Implemented by the types
 /// `toapi-codegen` generates.
 pub trait Request: Sized {
-    /// [`Query`] for GET requests, [`Mutation`] for the others. Decides what
+    /// [`Query`] for GET requests, [`Mutation`] for the others and
+    /// [`Streaming`] for streamed (NDJSON) responses. Decides what
     /// [`Client::call`] returns.
     type Kind: Kind;
+    /// The response body, or the type of its items for [`Streaming`]
+    /// requests.
     type Response: DeserializeOwned;
     const METHOD: Method;
     /// The route template, e.g. `/users/{id}`.
@@ -36,13 +39,20 @@ pub struct Query;
 /// return. Calling one returns a [`MutationCall`].
 pub struct Mutation;
 
+/// The kind of requests whose response is streamed as NDJSON
+/// (`application/x-ndjson`), whatever their method. Calling one returns a
+/// [`StreamCall`]; streams aren't cached, and the tags of a streamed mutation
+/// are invalidated once its response starts.
+pub struct Streaming;
+
 mod sealed {
     pub trait Sealed {}
     impl Sealed for super::Query {}
     impl Sealed for super::Mutation {}
+    impl Sealed for super::Streaming {}
 }
 
-/// [`Query`] or [`Mutation`].
+/// [`Query`], [`Mutation`] or [`Streaming`].
 pub trait Kind: sealed::Sealed + Sized {
     /// What [`Client::call`] returns for a request of this kind.
     type Call<R: Request<Kind = Self>>;
@@ -64,6 +74,14 @@ impl Kind for Mutation {
 
     fn call<R: Request<Kind = Self>>(client: &Client, request: R) -> MutationCall<R> {
         client.mutation_call(request)
+    }
+}
+
+impl Kind for Streaming {
+    type Call<R: Request<Kind = Self>> = StreamCall<R>;
+
+    fn call<R: Request<Kind = Self>>(client: &Client, request: R) -> StreamCall<R> {
+        client.stream_call(request)
     }
 }
 

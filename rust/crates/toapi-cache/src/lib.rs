@@ -203,6 +203,7 @@ mod tests {
     fn entry(tags: &[&str]) -> CacheEntry {
         CacheEntry {
             body: Bytes::from_static(b"[]"),
+            content_type: "application/json".into(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
             expires_at: None,
         }

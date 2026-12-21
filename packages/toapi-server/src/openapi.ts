@@ -15,7 +15,7 @@ interface Options {
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 
 /**
- * Generates the OpenAPI 3.1 document for an API.
+ * Generates the OpenAPI 3.2 document for an API.
  *
  * The document is what the clients are built from, the TypeScript client as
  * well as the Rust one, so it follows the same conventions as the Rust server:
@@ -25,6 +25,8 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
  *   into (`z.coerce.number().pipe(z.int())` is an `integer`), not by the
  *   strings they arrive as
  * - request bodies are required
+ * - streamed responses (`schema.stream`) are `application/x-ndjson` with an
+ *   `itemSchema`
  * - schemas with an `id` in their zod metadata become
  *   `#/components/schemas/<id>` references
  */
@@ -69,7 +71,15 @@ export async function generateOpenAPISchema(
             }
           : {}),
         responses: {
-          "200": isVoid(schema.response)
+          "200": schema.stream
+            ? // `TResponse.ndjson()`: OpenAPI 3.2's sequential media types
+              {
+                description: "OK",
+                content: {
+                  "application/x-ndjson": { itemSchema: schema.stream },
+                },
+              }
+            : isVoid(schema.response)
             ? // `TResponse.void()`: no content
               { description: "OK" }
             : {
@@ -85,7 +95,7 @@ export async function generateOpenAPISchema(
   }
 
   return createDocument({
-    openapi: "3.1.1",
+    openapi: "3.2.0",
     info: { ...info },
     paths: paths as any,
   });

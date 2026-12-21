@@ -9,7 +9,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use toapi_core::{Cache, CacheEntry, Lookup};
+use bytes::BytesMut;
+use futures::StreamExt;
+use toapi_core::{Cache, CacheEntry, Lookup, NDJSON_CONTENT_TYPE};
 
 use crate::{
     auth::AuthSlot,
@@ -98,7 +100,49 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
         return res;
     }
 
+    let ttl = match info.expires_at {
+        Some(expires_at) => Duration::from_millis(expires_at.saturating_sub(now_ms())),
+        None => context.default_ttl,
+    };
+    let content_type = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
     let (parts, body) = res.into_parts();
+
+    if content_type == NDJSON_CONTENT_TYPE {
+        // a stream goes out as it is produced and is stored once it ended,
+        // like the clone of the response the TypeScript server caches
+        let cache = context.cache.clone();
+        let mut chunks = body.into_data_stream();
+        let body = async_stream::stream! {
+            let mut buffer = BytesMut::new();
+            while let Some(chunk) = chunks.next().await {
+                match chunk {
+                    Ok(chunk) => {
+                        buffer.extend_from_slice(&chunk);
+                        yield Ok(chunk);
+                    }
+                    // a failed stream is cut off and not stored
+                    Err(error) => {
+                        yield Err(error);
+                        return;
+                    }
+                }
+            }
+            let entry = CacheEntry {
+                body: buffer.freeze(),
+                content_type,
+                tags: info.tags,
+                expires_at: info.expires_at,
+            };
+            cache.set(key, entry, ttl, token).await;
+        };
+        return Response::from_parts(parts, Body::from_stream(body));
+    }
+
     let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -106,12 +150,9 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
         )
             .into_response();
     };
-    let ttl = match info.expires_at {
-        Some(expires_at) => Duration::from_millis(expires_at.saturating_sub(now_ms())),
-        None => context.default_ttl,
-    };
     let entry = CacheEntry {
         body: body.clone(),
+        content_type,
         tags: info.tags,
         expires_at: info.expires_at,
     };
@@ -122,7 +163,7 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
 /// A stored response, tagged like a fresh one so the tag middleware writes
 /// its headers.
 fn cached_response(entry: CacheEntry) -> Response {
-    let mut res = ([(header::CONTENT_TYPE, "application/json")], entry.body).into_response();
+    let mut res = ([(header::CONTENT_TYPE, entry.content_type)], entry.body).into_response();
     res.extensions_mut().insert(TagInfo {
         kind: TagKind::Cache,
         tags: entry.tags,

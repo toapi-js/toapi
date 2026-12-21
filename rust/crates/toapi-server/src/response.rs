@@ -2,9 +2,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     Json,
+    body::Body,
+    http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
+use bytes::{BufMut, Bytes, BytesMut};
+use futures::{Stream, StreamExt, TryStreamExt, stream::BoxStream};
 use serde::Serialize;
+use toapi_core::NDJSON_CONTENT_TYPE;
+
+/// The error type a [`Ndjson`] stream may fail with.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// What the tag middleware does with the tags of a response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,16 +85,35 @@ impl<T> Cached<T> {
     }
 }
 
+impl<T> Cached<T> {
+    fn tag_info(&self) -> TagInfo {
+        TagInfo {
+            kind: TagKind::Cache,
+            tags: self.tags.clone(),
+            expires_at: self.ttl.map(|ttl| now_ms() + ttl.as_millis() as u64),
+        }
+    }
+}
+
 impl<T: Serialize> IntoResponse for Cached<T> {
     fn into_response(self) -> Response {
-        let mut res = Json(self.value).into_response();
-        res.extensions_mut().insert(TagInfo {
-            kind: TagKind::Cache,
-            tags: self.tags,
-            expires_at: self.ttl.map(|ttl| now_ms() + ttl.as_millis() as u64),
-        });
-        res
+        let info = self.tag_info();
+        tagged(Json(self.value).into_response(), info)
     }
+}
+
+/// A streamed GET response. It is stored in the server's cache like any
+/// other once the stream ended, while the client already receives it.
+impl<T: Serialize + Send + 'static> IntoResponse for Cached<Ndjson<T>> {
+    fn into_response(self) -> Response {
+        let info = self.tag_info();
+        tagged(self.value.into_response(), info)
+    }
+}
+
+fn tagged(mut res: Response, info: TagInfo) -> Response {
+    res.extensions_mut().insert(info);
+    res
 }
 
 /// The response of a mutation handler: JSON data plus the tags it invalidates.
@@ -119,14 +146,102 @@ impl<T> Invalidates<T> {
     }
 }
 
+impl<T> Invalidates<T> {
+    fn tag_info(&self) -> TagInfo {
+        TagInfo {
+            kind: TagKind::Invalidate,
+            tags: self.tags.clone(),
+            expires_at: None,
+        }
+    }
+}
+
 impl<T: Serialize> IntoResponse for Invalidates<T> {
     fn into_response(self) -> Response {
-        let mut res = Json(self.value).into_response();
-        res.extensions_mut().insert(TagInfo {
-            kind: TagKind::Invalidate,
-            tags: self.tags,
-            expires_at: None,
-        });
+        let info = self.tag_info();
+        tagged(Json(self.value).into_response(), info)
+    }
+}
+
+/// A streamed mutation response. The tags are invalidated once the handler
+/// returned, before the stream starts.
+impl<T: Serialize + Send + 'static> IntoResponse for Invalidates<Ndjson<T>> {
+    fn into_response(self) -> Response {
+        let info = self.tag_info();
+        tagged(self.value.into_response(), info)
+    }
+}
+
+/// A streamed response body: one JSON value per line
+/// (`application/x-ndjson`), the same wire format as `TResponse.ndjson` in
+/// the TypeScript server. Return it wrapped in [`Cached`] or [`Invalidates`]:
+///
+/// ```ignore
+/// async fn list_users(_: Auth<Public>, State(db): State<Db>) -> Cached<Ndjson<User>> {
+///     Cached::new(Ndjson::new(db.users())).tags(["users"])
+/// }
+/// ```
+///
+/// The OpenAPI document describes it as `application/x-ndjson` with
+/// `T` as its `itemSchema`, and generated clients turn it into a stream of
+/// `T`.
+///
+/// When a [`Ndjson::try_new`] stream yields an error, or an item fails to
+/// serialize, the response is cut off there: the client sees the connection
+/// fail instead of the stream ending, and the response isn't cached.
+pub struct Ndjson<T> {
+    stream: BoxStream<'static, Result<T, BoxError>>,
+}
+
+impl<T: Send + 'static> Ndjson<T> {
+    /// Streams the items of `stream`.
+    pub fn new<S>(stream: S) -> Self
+    where
+        S: Stream<Item = T> + Send + 'static,
+    {
+        Ndjson {
+            stream: stream.map(Ok).boxed(),
+        }
+    }
+
+    /// Streams the items of `stream` until it yields an error, which cuts the
+    /// response off.
+    pub fn try_new<S, E>(stream: S) -> Self
+    where
+        S: Stream<Item = Result<T, E>> + Send + 'static,
+        E: Into<BoxError> + Send + 'static,
+    {
+        Ndjson {
+            stream: stream.map_err(Into::into).boxed(),
+        }
+    }
+}
+
+impl<T> std::fmt::Debug for Ndjson<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ndjson").finish_non_exhaustive()
+    }
+}
+
+/// One line of an NDJSON body.
+fn ndjson_line<T: Serialize>(item: &T) -> Result<Bytes, BoxError> {
+    let mut line = BytesMut::new().writer();
+    serde_json::to_writer(&mut line, item)?;
+    let mut line = line.into_inner();
+    line.put_u8(b'\n');
+    Ok(line.freeze())
+}
+
+impl<T: Serialize + Send + 'static> IntoResponse for Ndjson<T> {
+    fn into_response(self) -> Response {
+        let body = self
+            .stream
+            .map(|item| item.and_then(|item| ndjson_line(&item)));
+        let mut res = Body::from_stream(body).into_response();
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(NDJSON_CONTENT_TYPE),
+        );
         res
     }
 }

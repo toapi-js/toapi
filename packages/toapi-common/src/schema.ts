@@ -24,6 +24,15 @@ export type Schema<
   };
   body?: ZodType<Body>;
   response?: ZodType<Response>;
+  /**
+   * The items of a streamed response (`TResponse.ndjson`), instead of
+   * `response`. The OpenAPI document describes the response as
+   * `application/x-ndjson` with this as its `itemSchema`, which the clients
+   * turn into a stream of items.
+   */
+  stream?: ZodType<
+    Response extends AsyncGenerator<infer Item, any, any> ? Item : never
+  >;
   authorize: (
     req: TRequest<never, Params, Query, never>,
   ) => MaybePromise<AuthData>;

@@ -320,6 +320,58 @@ async fn watch_follows_other_clients_through_the_invalidation_stream(server: Ser
     assert_eq!(user.name, "Caroline");
 }
 
+async fn collect<T>(stream: toapi_client::ResponseStream<T>) -> Vec<T> {
+    tokio::time::timeout(Duration::from_secs(5), stream.map(Result::unwrap).collect())
+        .await
+        .expect("timed out waiting for the stream to end")
+}
+
+async fn streamed_responses(server: Server) {
+    let base_url = start_server(server).await;
+    let api = api(&base_url, "alice");
+
+    let mut created = Vec::new();
+    for name in ["Ada", "Grace", "Linus"] {
+        created.push(
+            api.users
+                .post()
+                .name(name)
+                .role(Role::Member)
+                .await
+                .unwrap(),
+        );
+    }
+
+    let users = collect(api.users.stream.get().await.unwrap()).await;
+    assert_eq!(users, created);
+    let limited = collect(api.users.stream.get().limit(2).await.unwrap()).await;
+    assert_eq!(limited, created[..2]);
+
+    // the second request is served from the server's cache, still as NDJSON
+    let cached = collect(api.users.stream.get().await.unwrap()).await;
+    assert_eq!(cached, created);
+
+    // the stream's `users` tag is invalidated by the next POST
+    let margaret = api
+        .users
+        .post()
+        .name("Margaret")
+        .role(Role::Admin)
+        .await
+        .unwrap();
+    created.push(margaret);
+    let users = collect(
+        api.client()
+            .call(GetUsersStreamRequest {
+                query: GetUsersStreamQuery { limit: None },
+            })
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(users, created);
+}
+
 /// The client generated from the OpenAPI document of the TypeScript server
 /// (`examples/users/openapi.json`), to check that the Rust generator reads
 /// the documents `@toapi/server` writes.
@@ -361,6 +413,9 @@ async fn client_from_the_js_document(server: Server) {
         .await
         .unwrap();
     assert_eq!(api.users.id(ada.id).get().await.unwrap().name, renamed.name);
+
+    let streamed = collect(api.users.stream.get().await.unwrap()).await;
+    assert_eq!(streamed, vec![renamed]);
 
     api.users.id(ada.id).delete().await.unwrap();
     let err = api.users.id(ada.id).get().await.unwrap_err();
@@ -404,5 +459,6 @@ against_both_servers!(
     unauthorized_mutation,
     watch_follows_own_mutations,
     watch_follows_other_clients_through_the_invalidation_stream,
+    streamed_responses,
     client_from_the_js_document,
 );

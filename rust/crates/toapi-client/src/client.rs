@@ -2,12 +2,14 @@ use std::{
     collections::HashSet,
     future::IntoFuture,
     marker::PhantomData,
+    pin::Pin,
     sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    task::{Context, Poll},
     time::Duration,
 };
 
 use futures::{
-    FutureExt, Stream,
+    FutureExt, Stream, StreamExt,
     channel::oneshot,
     future::{AbortHandle, abortable, join_all},
 };
@@ -20,7 +22,7 @@ use crate::{
     Error,
     cache::{Cache, SharedResult, Value},
     pub_sub::{Callback, PubSub},
-    request::{Kind, Mutation, Query, Request},
+    request::{Kind, Mutation, Query, Request, Streaming},
     rt::{self, BoxFuture, MaybeSend},
     stream::listen,
 };
@@ -391,6 +393,17 @@ impl Client {
         }
     }
 
+    pub(crate) fn stream_call<R: Request<Kind = Streaming>>(&self, request: R) -> StreamCall<R> {
+        let prepared = self
+            .url(&request)
+            .and_then(|url| Ok((url, request.body()?)));
+        StreamCall {
+            inner: self.inner.clone(),
+            prepared,
+            request: PhantomData,
+        }
+    }
+
     /// Invalidates tags locally, as if the server had sent them.
     pub async fn invalidate<I>(&self, tags: I)
     where
@@ -530,5 +543,118 @@ where
             self.inner.invalidate_tags(&tags).await;
             decode(&body)
         })
+    }
+}
+
+/// A request with a streamed (NDJSON) response, returned by
+/// [`Client::call`]. Awaiting it resolves to a [`ResponseStream`] once the
+/// response started; a mutation's tags are invalidated at that point.
+#[must_use = "a streamed request does nothing until it is awaited"]
+pub struct StreamCall<R> {
+    inner: Arc<Inner>,
+    prepared: Result<(String, Option<Vec<u8>>), Error>,
+    request: PhantomData<fn() -> R>,
+}
+
+impl<R> IntoFuture for StreamCall<R>
+where
+    R: Request<Kind = Streaming>,
+    R::Response: MaybeSend + 'static,
+{
+    type Output = Result<ResponseStream<R::Response>, Error>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        rt::boxed(async move {
+            let (url, body) = self.prepared?;
+            let mut request = rt::with_credentials(self.inner.http.request(R::METHOD, &url));
+            if let Some(body) = body {
+                request = request.header(CONTENT_TYPE, "application/json").body(body);
+            }
+            let res = check_status(request.send().await?).await?;
+            let tags = header_tags(&res);
+            if R::METHOD != reqwest::Method::GET {
+                self.inner.invalidate_tags(&tags).await;
+            }
+            Ok(ResponseStream::new(res))
+        })
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+type BoxStream<T> = Pin<Box<dyn Stream<Item = T> + Send>>;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+type BoxStream<T> = Pin<Box<dyn Stream<Item = T>>>;
+
+/// The items of a streamed (NDJSON) response, decoded one line at a time as
+/// they arrive. Ends with the response; a broken connection or a line that
+/// doesn't decode is yielded as an error and ends it.
+#[must_use = "streams do nothing unless polled"]
+pub struct ResponseStream<T> {
+    items: BoxStream<Result<T, Error>>,
+}
+
+impl<T: DeserializeOwned + MaybeSend + 'static> ResponseStream<T> {
+    fn new(res: reqwest::Response) -> Self {
+        let mut chunks = res.bytes_stream();
+        let items = async_stream::stream! {
+            let mut buffer: Vec<u8> = Vec::new();
+            loop {
+                let chunk = match chunks.next().await {
+                    Some(Ok(chunk)) => chunk,
+                    Some(Err(error)) => {
+                        yield Err(Error::from(error));
+                        return;
+                    }
+                    None => break,
+                };
+                buffer.extend_from_slice(&chunk);
+                let mut start = 0;
+                while let Some(end) = buffer[start..].iter().position(|b| *b == b'\n') {
+                    let line = &buffer[start..start + end];
+                    start += end + 1;
+                    match decode_line(line) {
+                        Some(Ok(item)) => yield Ok(item),
+                        Some(Err(error)) => {
+                            yield Err(error);
+                            return;
+                        }
+                        None => {}
+                    }
+                }
+                buffer.drain(..start);
+            }
+            // the last line may not end with a newline
+            match decode_line(&buffer) {
+                Some(Ok(item)) => yield Ok(item),
+                Some(Err(error)) => yield Err(error),
+                None => {}
+            }
+        };
+        ResponseStream {
+            items: Box::pin(items),
+        }
+    }
+}
+
+/// Decodes one line; blank lines carry no item.
+fn decode_line<T: DeserializeOwned>(line: &[u8]) -> Option<Result<T, Error>> {
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    Some(serde_json::from_slice(line).map_err(|e| Error::Decode(Arc::new(e))))
+}
+
+impl<T> Stream for ResponseStream<T> {
+    type Item = Result<T, Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.items.as_mut().poll_next(cx)
+    }
+}
+
+impl<T> std::fmt::Debug for ResponseStream<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResponseStream").finish_non_exhaustive()
     }
 }
