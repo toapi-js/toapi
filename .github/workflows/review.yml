@@ -15,10 +15,8 @@ concurrency:
 
 jobs:
   review:
-    # Skip drafts and fork PRs (forks get no secrets, and the agent runs the PR's code).
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      (!github.event.pull_request.draft || github.event.action == 'closed')
+    # Skip fork PRs (forks get no secrets, and the agent runs the PR's code).
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
