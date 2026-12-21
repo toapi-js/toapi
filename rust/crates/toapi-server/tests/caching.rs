@@ -276,3 +276,20 @@ async fn auth_is_tracked_per_request() {
     );
     assert_eq!(calls.count(), 3);
 }
+
+#[tokio::test]
+async fn cache_hits_hash_their_tags_with_hash_secret() {
+    let calls = Calls::default();
+    let router = Api::new("Test", "1.0.0")
+        .cache(Arc::new(InMemoryCache::new()))
+        .hash_secret("secret")
+        .route("/tagged", get(tagged))
+        .into_router()
+        .with_state(calls.clone());
+
+    let fresh = send(&router, "GET", "/tagged", None).await;
+    let hit = send(&router, "GET", "/tagged", None).await;
+    assert_eq!(calls.count(), 1);
+    assert_ne!(fresh.headers["x-tapi-tags"], "counter");
+    assert_eq!(hit.headers["x-tapi-tags"], fresh.headers["x-tapi-tags"]);
+}
