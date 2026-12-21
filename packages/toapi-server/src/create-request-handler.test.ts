@@ -303,3 +303,67 @@ describe("openapi.json route", () => {
     expect(await first.text()).toBe(await second.text());
   });
 });
+
+describe("maxEntrySize", () => {
+  function setup(maxEntrySize: number, respond: () => TResponse<unknown>) {
+    const handler = vi.fn(async () => respond());
+    const sut = createRequestHandler(
+      defineApi({
+        cache: new InMemoryCache({ maxEntrySize }),
+        logger: { error: vi.fn() },
+      }).route("/data", {
+        GET: defineHandler({ authorize: () => true }, handler),
+      }),
+    );
+    const get = () => sut(new Request("http://localhost:3000/data"));
+    return { handler, get };
+  }
+
+  test("caches responses up to the limit", async () => {
+    const { handler, get } = setup(100, () =>
+      TResponse.json({ data: "small" }, { cache: { tags: ["data"] } }),
+    );
+    await (await get()).text();
+    expect(await (await get()).json()).toEqual({ data: "small" });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  test("serves but doesn't cache responses past the limit", async () => {
+    const big = { data: "x".repeat(200) };
+    const { handler, get } = setup(100, () =>
+      TResponse.json(big, { cache: { tags: ["data"] } }),
+    );
+    expect(await (await get()).json()).toEqual(big);
+    expect(await (await get()).json()).toEqual(big);
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+
+  function stream(count: number) {
+    return () =>
+      TResponse.ndjson(
+        (async function* () {
+          for (let i = 0; i < count; i++) yield { value: i };
+        })(),
+        { cache: { tags: ["data"] } },
+      );
+  }
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, i) => `{"value":${i}}\n`).join("");
+
+  test("caches streams that end within the limit", async () => {
+    const { handler, get } = setup(100, stream(3));
+    expect(await (await get()).text()).toBe(lines(3));
+    // the copy for the cache is stored once the stream ended
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await (await get()).text()).toBe(lines(3));
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  test("streams past the limit are served in full but not cached", async () => {
+    const { handler, get } = setup(100, stream(50));
+    expect(await (await get()).text()).toBe(lines(50));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await (await get()).text()).toBe(lines(50));
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+});

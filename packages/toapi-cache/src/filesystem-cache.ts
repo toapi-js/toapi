@@ -1,5 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import type { CacheEntry, Cache, Subscription, Json } from "./index.js";
+import {
+  type CacheEntry,
+  type Cache,
+  type CacheOptions,
+  type Subscription,
+  type Json,
+  DEFAULT_MAX_ENTRY_SIZE,
+} from "./index.js";
 import { existsSync } from "node:fs";
 
 const MIN_GC_TIMEOUT = 5 * 1000;
@@ -10,8 +17,10 @@ export class FilesystemCache implements Cache {
   db: DatabaseSync;
   gcTimeout = MIN_GC_TIMEOUT;
   subscribers = new Set<Subscription>();
+  readonly maxEntrySize: number;
 
-  constructor(filename: string) {
+  constructor(filename: string, options: CacheOptions = {}) {
+    this.maxEntrySize = options.maxEntrySize ?? DEFAULT_MAX_ENTRY_SIZE;
     if (existsSync(filename)) {
       this.db = new DatabaseSync(filename);
       setTimeout(() => {
@@ -75,6 +84,9 @@ export class FilesystemCache implements Cache {
     ttl: number;
     tags: string[];
   }): Promise<void> {
+    if ((attachment?.byteLength ?? 0) > this.maxEntrySize) {
+      return Promise.resolve();
+    }
     this.db.exec("BEGIN;");
     try {
       this.db

@@ -25,6 +25,7 @@ interface Options {
 }
 
 const DEFAULT_TTL = 60 * 60 * 24 * 14;
+const NDJSON_CONTENT_TYPE = "application/x-ndjson";
 const authUsed = Symbol("TApi.authUsed");
 
 const headersSchema = z
@@ -125,24 +126,37 @@ export function createRequestHandler(
 
               const res = await executeHandler(handler, treq);
 
-              if (res.cache) {
-                if ((treq as any)[authUsed] !== true) {
-                  // cache fresh response according to cache options
-                  try {
-                    const cloned = res.clone();
-                    api.cache
-                      ?.set({
+              if (res.cache && (treq as any)[authUsed] !== true) {
+                // cache fresh response according to cache options
+                const { cache } = res;
+                const maxEntrySize = api.cache.maxEntrySize ?? Infinity;
+                const contentLength = Number(
+                  res.headers.get("Content-Length") ?? Number.NaN,
+                );
+                // a response that announces a body past the limit isn't
+                // buffered at all
+                if (!(contentLength > maxEntrySize)) {
+                  const data = Array.from(res.headers.entries());
+                  const caching = readBody(res.clone(), maxEntrySize)
+                    .then((attachment) => {
+                      // null: the body grew past the limit
+                      if (!attachment) return;
+                      return api.cache.set({
                         key: req.url,
-                        data: Array.from(res.headers.entries()),
-                        attachment: new Uint8Array(await cloned.arrayBuffer()),
-                        ttl: res.cache.ttl ?? options.defaultTTL ?? DEFAULT_TTL,
-                        tags: res.cache.tags ?? [],
-                      })
-                      // catches errors while caching if cache.set is async (redis cache)
-                      .catch(errorLog);
-                  } catch (error) {
-                    // catches errors while caching if cache.set is sync (in-memory cache)
-                    errorLog(error);
+                        data,
+                        attachment,
+                        ttl: cache.ttl ?? options.defaultTTL ?? DEFAULT_TTL,
+                        tags: cache.tags ?? [],
+                      });
+                    })
+                    // errors while caching are logged, the response is still served
+                    .catch(errorLog);
+                  // a stream goes out as it is produced and is stored once
+                  // it ended
+                  if (
+                    !res.headers.get("Content-Type")?.startsWith(NDJSON_CONTENT_TYPE)
+                  ) {
+                    await caching;
                   }
                 }
               }
@@ -387,4 +401,37 @@ function handleError(error: unknown) {
     );
   }
   return new Response("Internal Server Error", { status: 500 });
+}
+
+/**
+ * Reads `res`'s body for the cache, or returns `null` (and stops reading)
+ * once it grows past `maxEntrySize` bytes.
+ */
+async function readBody(
+  res: Response,
+  maxEntrySize: number,
+): Promise<Uint8Array | null> {
+  if (!res.body) return new Uint8Array();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxEntrySize) {
+      // cancels only this copy, the response itself keeps streaming. Not
+      // awaited: cancelling a copy settles once the response is done too.
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
 }

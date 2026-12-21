@@ -67,4 +67,12 @@ pub trait Cache: Send + Sync + 'static {
     fn invalidate(&self, tags: Vec<String>, origin: Option<String>) -> BoxFuture<'_, ()>;
 
     fn subscribe(&self) -> broadcast::Receiver<Invalidation>;
+
+    /// The largest response body, in bytes, this cache stores, like the
+    /// TypeScript `maxEntrySize`. The server doesn't buffer responses past
+    /// it, and stops buffering a stream once it grows past it. No limit by
+    /// default.
+    fn max_entry_size(&self) -> Option<usize> {
+        None
+    }
 }

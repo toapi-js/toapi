@@ -13,12 +13,21 @@ import type { Cache } from "@toapi/cache";
 
 ```ts
 interface Cache {
+  readonly maxEntrySize?: number;
   get(key: string): Promise<CacheEntry | null>;
   set(input: CacheEntry & { key: string; ttl: number; tags: string[] }): Promise<void>;
   delete(tags: string[], meta?: { clientId?: string }): Promise<void>;
   subscribe(callback: Subscription): () => void;
 }
 ```
+
+## Properties
+
+### `maxEntrySize`
+
+The largest response body (`attachment`), in bytes, that the cache stores. `set` silently skips larger entries, and the server doesn't buffer a response past it: a response whose `Content-Length` is larger isn't read for the cache at all, and a streamed (`TResponse.ndjson`) response is served in full but stops being buffered, and isn't stored, once it grows past the limit. No limit when unset.
+
+All caches in `@toapi/cache` take it as the `maxEntrySize` constructor option (`CacheOptions`), defaulting to `DEFAULT_MAX_ENTRY_SIZE`, 1 MiB (the item size limit memcached uses). Pass `Infinity` to cache responses of any size.
 
 ## Methods
 

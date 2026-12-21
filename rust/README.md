@@ -107,6 +107,9 @@ server:
   `toapi_cache::InMemoryCache` caches within one process;
   `.cache(Arc::new(..))` sets it. Other caches (Redis, Postgres) implement
   the `Cache` trait from `toapi-core`.
+- Responses larger than the cache's `max_entry_size` (`InMemoryCache`
+  defaults to 1 MiB, change it with `.max_entry_size(bytes)`) are served but
+  not stored; a stream stops being buffered once it grows past it.
 - Tags can be invalidated imperatively: in a handler through the
   `RequestCache` extractor (`cache.invalidate(["users"]).await`, attributed to
   the calling client like `req.invalidate`), elsewhere through the `Cache` you
