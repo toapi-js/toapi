@@ -16,6 +16,11 @@ export interface Subscription {
 }
 
 export interface Cache {
+  /**
+   * The largest response body, in bytes, this cache stores. The server
+   * doesn't buffer responses past it. No limit when unset.
+   */
+  readonly maxEntrySize?: number;
   get(key: string): Promise<CacheEntry | null>;
   set(
     input: CacheEntry & { key: string; ttl: number; tags: string[] }
@@ -29,3 +34,17 @@ export interface Cache {
   invalidate(tags: string[], meta?: { clientId?: string }): Promise<void>;
   subscribe(callback: Subscription): () => void;
 }
+
+/** The default `maxEntrySize`: 1 MiB, the item size limit memcached uses. */
+export const DEFAULT_MAX_ENTRY_SIZE = 1024 * 1024;
+
+export interface CacheOptions {
+  /**
+   * The largest response body, in bytes, that is cached at all. Larger
+   * responses are served as usual but not stored, and the server stops
+   * buffering a streamed response once it grows past this.
+   * Defaults to {@link DEFAULT_MAX_ENTRY_SIZE} (1 MiB). `Infinity` disables the limit.
+   */
+  maxEntrySize?: number;
+}
+

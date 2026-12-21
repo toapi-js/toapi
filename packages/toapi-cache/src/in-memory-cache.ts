@@ -1,5 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import type { CacheEntry, Cache, Subscription, Json } from "./index.js";
+import {
+  type CacheEntry,
+  type Cache,
+  type CacheOptions,
+  type Subscription,
+  type Json,
+  DEFAULT_MAX_ENTRY_SIZE,
+} from "./index.js";
 
 const MIN_GC_TIMEOUT = 5 * 1000;
 const MAX_GC_TIMEOUT = 5 * 60 * 1000;
@@ -9,8 +16,10 @@ export class InMemoryCache implements Cache {
   db = new DatabaseSync(":memory:");
   gcTimeout = MIN_GC_TIMEOUT;
   subscribers = new Set<Subscription>();
+  readonly maxEntrySize: number;
 
-  constructor() {
+  constructor(options: CacheOptions = {}) {
+    this.maxEntrySize = options.maxEntrySize ?? DEFAULT_MAX_ENTRY_SIZE;
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       BEGIN;
@@ -67,6 +76,9 @@ export class InMemoryCache implements Cache {
     ttl: number;
     tags: string[];
   }): Promise<void> {
+    if ((attachment?.byteLength ?? 0) > this.maxEntrySize) {
+      return Promise.resolve();
+    }
     this.db.exec("BEGIN;");
     try {
       this.db

@@ -1,5 +1,12 @@
 import type { Pool, PoolClient, Notification } from "pg";
-import type { Cache, CacheEntry, Json, Subscription } from "./index.js";
+import {
+  type Cache,
+  type CacheEntry,
+  type CacheOptions,
+  type Json,
+  type Subscription,
+  DEFAULT_MAX_ENTRY_SIZE,
+} from "./index.js";
 
 const CHANNEL = "tag_based_cache_invalidate";
 
@@ -17,7 +24,7 @@ function quoteIdentifier(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
-export interface PostgresCacheOptions {
+export interface PostgresCacheOptions extends CacheOptions {
   /**
    * When `true` (the default) the required tables and indexes are created
    * lazily on the first operation via `CREATE TABLE IF NOT EXISTS`. Set to
@@ -40,6 +47,7 @@ export class PostgresCache implements Cache {
   subscriptions = new Set<Subscription>();
   listener?: PoolClient;
   gcTimeout = MIN_GC_TIMEOUT;
+  readonly maxEntrySize: number;
 
   private ready: Promise<void>;
   private gcTimer?: ReturnType<typeof setTimeout>;
@@ -56,6 +64,7 @@ export class PostgresCache implements Cache {
     private options: PostgresCacheOptions = {}
   ) {
     const { schema } = options;
+    this.maxEntrySize = options.maxEntrySize ?? DEFAULT_MAX_ENTRY_SIZE;
     const prefix = schema ? `${quoteIdentifier(schema)}.` : "";
     this.entriesTable = `${prefix}cache_entries`;
     this.tagsTable = `${prefix}cache_tags`;
@@ -126,6 +135,7 @@ export class PostgresCache implements Cache {
     ttl: number;
     tags: string[];
   }): Promise<void> {
+    if ((attachment?.byteLength ?? 0) > this.maxEntrySize) return;
     await this.ready;
 
     const client = await this.pool.connect();

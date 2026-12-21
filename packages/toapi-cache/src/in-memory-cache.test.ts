@@ -101,4 +101,14 @@ describe("InMemoryCache", () => {
     await expect(sut.delete(["t2"])).resolves.toBeUndefined();
     expect(await sut.get("k")).toEqual(null);
   });
+
+  test("skips entries larger than maxEntrySize", async () => {
+    const sut = new InMemoryCache({ maxEntrySize: 4 });
+
+    await sut.set({ key: "small", ttl: 1000, tags: [], attachment: new Uint8Array(4) });
+    await sut.set({ key: "big", ttl: 1000, tags: [], attachment: new Uint8Array(5) });
+
+    expect(await sut.get("small")).not.toEqual(null);
+    expect(await sut.get("big")).toEqual(null);
+  });
 });

@@ -14,6 +14,11 @@ export interface CacheEntry {
 export type Subscription = (tags: string[], meta?: Json) => void;
 
 export interface Cache {
+  /**
+   * The largest response body, in bytes, this cache stores. Larger responses
+   * aren't buffered for the cache at all. No limit when unset.
+   */
+  readonly maxEntrySize?: number;
   get(key: string): Promise<CacheEntry | null>;
   set(
     input: CacheEntry & { key: string; ttl: number; tags: string[] }

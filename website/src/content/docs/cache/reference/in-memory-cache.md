@@ -12,10 +12,13 @@ import { InMemoryCache } from "@toapi/cache/in-memory-cache";
 ## Constructor
 
 ```ts
-new InMemoryCache()
+new InMemoryCache(options?: CacheOptions)
 ```
 
-No arguments required. Creates an in-memory SQLite database and starts automatic garbage collection for expired entries.
+Creates an in-memory SQLite database and starts automatic garbage collection for expired entries.
+
+- **Parameters**:
+  - `options.maxEntrySize`: `number` — Optional. The largest response body, in bytes, that is cached at all (see [`maxEntrySize`](/toapi/cache/reference/cache/#maxentrysize)). Defaults to 1 MiB.
 
 ## Usage
 

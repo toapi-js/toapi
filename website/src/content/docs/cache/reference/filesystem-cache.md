@@ -12,11 +12,12 @@ import { FilesystemCache } from "@toapi/cache/filesystem-cache";
 ## Constructor
 
 ```ts
-new FilesystemCache(filename: string)
+new FilesystemCache(filename: string, options?: CacheOptions)
 ```
 
 - **Parameters**:
   - `filename`: `string` — Path to the SQLite database file. Created automatically if it does not exist. If the file already exists, it is reused.
+  - `options.maxEntrySize`: `number` — Optional. The largest response body, in bytes, that is cached at all (see [`maxEntrySize`](/toapi/cache/reference/cache/#maxentrysize)). Defaults to 1 MiB.
 
 ## Usage
 

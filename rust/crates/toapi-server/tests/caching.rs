@@ -120,8 +120,12 @@ async fn bump(_: Auth<Public>) -> Invalidates<()> {
 }
 
 fn router(calls: Calls) -> Router {
+    router_with(calls, InMemoryCache::new())
+}
+
+fn router_with(calls: Calls, cache: InMemoryCache) -> Router {
     Api::new("Test", "1.0.0")
-        .cache(Arc::new(InMemoryCache::new()))
+        .cache(Arc::new(cache))
         .route("/tagged", get(tagged).post(bump))
         .route("/untagged", get(untagged))
         .route("/ttl", get(short_ttl))
@@ -329,6 +333,26 @@ async fn failed_streams_are_cut_off_and_not_cached() {
         );
     }
     assert_eq!(calls.count(), 2);
+}
+
+#[tokio::test]
+async fn responses_past_max_entry_size_are_served_but_not_cached() {
+    // `/tagged` answers with one byte, `/stream` with five ("1\n10\n")
+    let calls = Calls::default();
+    let router = router_with(calls.clone(), InMemoryCache::new().max_entry_size(3));
+    assert_eq!(send(&router, "GET", "/tagged", None).await.body, "1");
+    assert_eq!(send(&router, "GET", "/tagged", None).await.body, "1");
+    assert_eq!(calls.count(), 1);
+
+    // the stream grows past the limit: served in full, not stored
+    assert_eq!(send(&router, "GET", "/stream", None).await.body, "2\n20\n");
+    assert_eq!(send(&router, "GET", "/stream", None).await.body, "3\n30\n");
+    assert_eq!(calls.count(), 3);
+
+    let calls = Calls::default();
+    let router = router_with(calls.clone(), InMemoryCache::new().max_entry_size(0));
+    assert_eq!(send(&router, "GET", "/tagged", None).await.body, "1");
+    assert_eq!(send(&router, "GET", "/tagged", None).await.body, "2");
 }
 
 #[test]

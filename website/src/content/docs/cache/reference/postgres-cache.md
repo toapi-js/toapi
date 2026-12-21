@@ -26,7 +26,7 @@ new PostgresCache(pool: Pool, options?: PostgresCacheOptions)
 ### `PostgresCacheOptions`
 
 ```ts
-interface PostgresCacheOptions {
+interface PostgresCacheOptions extends CacheOptions {
   createSchema?: boolean;
   schema?: string;
 }
@@ -34,6 +34,7 @@ interface PostgresCacheOptions {
 
 - `createSchema`: When `true` (the default) the required tables and indexes are created lazily on the first operation via `CREATE TABLE IF NOT EXISTS`. Set to `false` if you manage the schema yourself (e.g. via migrations).
 - `schema`: The Postgres schema that holds the cache tables. Defaults to whatever the connection's `search_path` resolves to (usually `public`). When set, the tables are fully qualified as `<schema>.cache_entries` / `<schema>.cache_tags`, the schema is created if missing (unless `createSchema` is `false`), and a schema-specific invalidation channel is used so caches on different schemas never cross-notify.
+- `maxEntrySize`: The largest response body, in bytes, that is cached at all (see [`maxEntrySize`](/toapi/cache/reference/cache/#maxentrysize)). Defaults to 1 MiB.
 
 ## Usage
 

@@ -260,6 +260,17 @@ describe.skipIf(!postgresAvailable)("PostgresCache", () => {
     expect(events).toEqual([{ tags: ["tag1"], meta: { clientId: "abc" } }]);
   });
 
+  test("skips entries larger than maxEntrySize", async () => {
+    const sut = new PostgresCache(pool, { maxEntrySize: 4 });
+    caches.push(sut);
+
+    await sut.set({ key: "small", ttl: 1000, tags: [], attachment: new Uint8Array(4) });
+    await sut.set({ key: "big", ttl: 1000, tags: [], attachment: new Uint8Array(5) });
+
+    expect(await sut.get("small")).not.toEqual(null);
+    expect(await sut.get("big")).toEqual(null);
+  });
+
   describe("with a dedicated schema", () => {
     const schema = "cache_test_schema";
 

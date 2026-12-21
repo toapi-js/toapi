@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::{
-    body::Body,
+    body::{Body, HttpBody as _},
     extract::FromRequestParts,
     extract::{OriginalUri, Request},
     handler::Handler,
@@ -111,6 +111,7 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
         .unwrap_or("application/json")
         .to_string();
     let (parts, body) = res.into_parts();
+    let max_entry_size = context.cache.max_entry_size().unwrap_or(usize::MAX);
 
     if content_type == NDJSON_CONTENT_TYPE {
         // a stream goes out as it is produced and is stored once it ended,
@@ -118,11 +119,18 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
         let cache = context.cache.clone();
         let mut chunks = body.into_data_stream();
         let body = async_stream::stream! {
-            let mut buffer = BytesMut::new();
+            // `None` once the stream grew past the limit: it isn't stored
+            let mut buffer = Some(BytesMut::new());
             while let Some(chunk) = chunks.next().await {
                 match chunk {
                     Ok(chunk) => {
-                        buffer.extend_from_slice(&chunk);
+                        if let Some(stored) = &mut buffer {
+                            if stored.len() + chunk.len() > max_entry_size {
+                                buffer = None;
+                            } else {
+                                stored.extend_from_slice(&chunk);
+                            }
+                        }
                         yield Ok(chunk);
                     }
                     // a failed stream is cut off and not stored
@@ -132,6 +140,7 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
                     }
                 }
             }
+            let Some(buffer) = buffer else { return };
             let entry = CacheEntry {
                 body: buffer.freeze(),
                 content_type,
@@ -143,6 +152,10 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
         return Response::from_parts(parts, Body::from_stream(body));
     }
 
+    // a body known to be past the limit isn't buffered at all
+    if body.size_hint().lower() > max_entry_size as u64 {
+        return Response::from_parts(parts, body);
+    }
     let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -156,7 +169,9 @@ async fn store(context: &ServerContext, key: String, token: u64, res: Response) 
         tags: info.tags,
         expires_at: info.expires_at,
     };
-    context.cache.set(key, entry, ttl, token).await;
+    if entry.body.len() <= max_entry_size {
+        context.cache.set(key, entry, ttl, token).await;
+    }
     Response::from_parts(parts, Body::from(body))
 }
 

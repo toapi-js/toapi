@@ -1,5 +1,12 @@
 import type { RedisClientType } from "@redis/client";
-import type { Cache, CacheEntry, Json, Subscription } from "./index.js";
+import {
+  type Cache,
+  type CacheEntry,
+  type CacheOptions,
+  type Json,
+  type Subscription,
+  DEFAULT_MAX_ENTRY_SIZE,
+} from "./index.js";
 
 const BLOB_STRING_TYPE = 36;
 
@@ -11,8 +18,14 @@ interface InvalidationMessage {
 export class RedisCache implements Cache {
   subscriptions = new Set<Subscription>();
   subscriber?: RedisClientType;
+  readonly maxEntrySize: number;
 
-  constructor(private redis: RedisClientType) {}
+  constructor(
+    private redis: RedisClientType,
+    options: CacheOptions = {}
+  ) {
+    this.maxEntrySize = options.maxEntrySize ?? DEFAULT_MAX_ENTRY_SIZE;
+  }
 
   async get(key: string): Promise<CacheEntry | null> {
     const data = await this.redis.get(`data:${key}`);
@@ -43,6 +56,7 @@ export class RedisCache implements Cache {
     ttl: number;
     tags: string[];
   }): Promise<void> {
+    if ((attachment?.byteLength ?? 0) > this.maxEntrySize) return;
     let promises: Promise<unknown>[] = [];
     if (data) {
       promises.push(

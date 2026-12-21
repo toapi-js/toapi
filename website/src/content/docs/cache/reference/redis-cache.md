@@ -16,11 +16,12 @@ Requires the `@redis/client` package as a peer dependency.
 ## Constructor
 
 ```ts
-new RedisCache(redis: RedisClientType)
+new RedisCache(redis: RedisClientType, options?: CacheOptions)
 ```
 
 - **Parameters**:
   - `redis`: A connected `RedisClientType` instance from `@redis/client`.
+  - `options.maxEntrySize`: `number` — Optional. The largest response body, in bytes, that is cached at all (see [`maxEntrySize`](/toapi/cache/reference/cache/#maxentrysize)). Defaults to 1 MiB.
 
 ## Usage
 
