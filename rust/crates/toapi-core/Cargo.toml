@@ -8,4 +8,5 @@ repository.workspace = true
 
 [dependencies]
 bytes.workspace = true
+heck.workspace = true
 tokio = { version = "1", default-features = false, features = ["sync"] }

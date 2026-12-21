@@ -8,6 +8,8 @@
 
 mod cache;
 
+use heck::{ToSnakeCase, ToUpperCamelCase};
+
 pub use cache::{BoxFuture, Cache, CacheEntry, Invalidation, Lookup};
 
 pub const TAGS_HEADER: &str = "X-TAPI-Tags";
@@ -141,42 +143,20 @@ pub fn response_body_type_name(type_name: &str) -> String {
     format!("{type_name}ResponseBody")
 }
 
-/// PascalCases a name, splitting words on non-alphanumeric characters and
-/// keeping existing inner capitals (`userGroups` → `UserGroups`).
+/// PascalCases a name with [`heck`] (`user-groups` / `userGroups` →
+/// `UserGroups`).
 pub fn pascal_case(s: &str) -> String {
-    s.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut chars = w.chars();
-            let first = chars.next().unwrap().to_ascii_uppercase();
-            std::iter::once(first).chain(chars).collect::<String>()
-        })
-        .collect()
+    s.to_upper_camel_case()
 }
 
-/// The Rust field name for a parameter or property name
-/// (`includePosts` / `include-posts` → `include_posts`).
+/// The Rust field name for a parameter or property name, snake_cased with
+/// [`heck`] (`includePosts` / `include-posts` → `include_posts`). Names that
+/// would start with a digit get a leading `_`.
 ///
-/// Keywords are returned unchanged; use [`is_keyword`] to decide whether the
-/// identifier must be emitted as a raw identifier.
+/// Keywords are returned unchanged; the code generator emits them as raw
+/// identifiers (`r#type`).
 pub fn field_name(s: &str) -> String {
-    let mut out = String::new();
-    let mut prev_lower_or_digit = false;
-    for c in s.chars() {
-        if c.is_ascii_alphanumeric() {
-            if c.is_ascii_uppercase() && prev_lower_or_digit {
-                out.push('_');
-            }
-            prev_lower_or_digit = c.is_ascii_lowercase() || c.is_ascii_digit();
-            out.push(c.to_ascii_lowercase());
-        } else {
-            if !out.ends_with('_') {
-                out.push('_');
-            }
-            prev_lower_or_digit = false;
-        }
-    }
-    let out = out.trim_matches('_').to_string();
+    let out = s.to_snake_case();
     if out.is_empty() {
         "_".to_string()
     } else if out.starts_with(|c: char| c.is_ascii_digit()) {
@@ -184,64 +164,6 @@ pub fn field_name(s: &str) -> String {
     } else {
         out
     }
-}
-
-/// Whether `s` is a Rust keyword that has to be written as `r#s`.
-pub fn is_keyword(s: &str) -> bool {
-    matches!(
-        s,
-        "as" | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "self"
-            | "Self"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "true"
-            | "type"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-            | "async"
-            | "await"
-            | "dyn"
-            | "abstract"
-            | "become"
-            | "box"
-            | "do"
-            | "final"
-            | "macro"
-            | "override"
-            | "priv"
-            | "typeof"
-            | "unsized"
-            | "virtual"
-            | "yield"
-            | "try"
-            | "gen"
-    )
 }
 
 /// Whether requests with this method are queries (cached, watchable) rather
@@ -316,6 +238,7 @@ mod tests {
         assert_eq!(field_name("user_id"), "user_id");
         assert_eq!(field_name("2fa"), "_2fa");
         assert_eq!(field_name("type"), "type");
-        assert!(is_keyword("type"));
+        assert_eq!(pascal_case("user-groups"), "UserGroups");
+        assert_eq!(pascal_case("userGroups"), "UserGroups");
     }
 }

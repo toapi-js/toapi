@@ -193,12 +193,21 @@ fn doc(schema: &Value) -> TokenStream {
 }
 
 fn field_ident(name: &str) -> syn::Ident {
-    let field = toapi_core::field_name(name);
-    if toapi_core::is_keyword(&field) {
-        syn::Ident::new_raw(&field, proc_macro2::Span::call_site())
-    } else {
-        format_ident!("{}", field)
+    ident(&toapi_core::field_name(name))
+}
+
+/// `name` as an identifier, decided by `syn`: plain where it parses as one,
+/// raw (`r#type`) for keywords, and `self_` for the keywords that can't be
+/// raw (`self`, `Self`, `super`, `crate`).
+fn ident(name: &str) -> syn::Ident {
+    // `gen` is reserved since edition 2024, but syn doesn't treat it as a
+    // keyword; a raw identifier works in every edition
+    if name != "gen"
+        && let Ok(ident) = syn::parse_str::<syn::Ident>(name)
+    {
+        return ident;
     }
+    syn::parse_str::<syn::Ident>(&format!("r#{name}")).unwrap_or_else(|_| format_ident!("{name}_"))
 }
 
 fn is_string_enum(schema: &Value) -> bool {
@@ -721,5 +730,28 @@ mod tests {
         });
         let err = generate(&spec).unwrap_err().to_string();
         assert!(err.contains("GetUserGroups"), "{err}");
+    }
+
+    #[test]
+    fn keywords_become_raw_identifiers() {
+        assert_eq!(ident("name").to_string(), "name");
+        assert_eq!(ident("type").to_string(), "r#type");
+        assert_eq!(ident("gen").to_string(), "r#gen");
+        assert_eq!(ident("self").to_string(), "self_");
+        assert_eq!(field_ident("includePosts").to_string(), "include_posts");
+
+        let spec = json!({
+            "openapi": "3.1.0",
+            "paths": {},
+            "components": { "schemas": { "Thing": {
+                "type": "object",
+                "properties": { "type": { "type": "string" }, "self": { "type": "string" } },
+                "required": ["type", "self"],
+            } } },
+        });
+        let code = generate(&spec).unwrap();
+        assert!(code.contains("pub r#type: String"), "{code}");
+        assert!(code.contains("#[serde(rename = \"self\")]"), "{code}");
+        assert!(code.contains("pub self_: String"), "{code}");
     }
 }
