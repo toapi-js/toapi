@@ -4,17 +4,18 @@
  * `import openapi from "./openapi.json"`.
  */
 
+import { pascalCase as toPascalCase } from "change-case";
+
 type Schema = Record<string, any> | boolean;
 
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
-/** `user-groups` → `UserGroups`, like the Rust generator's type names. */
+/**
+ * `user-groups` / `userGroups` → `UserGroups`, with `change-case`, like the
+ * Rust generator's type names (which use `heck`).
+ */
 export function pascalCase(name: string) {
-  const result = name
-    .split(/[^A-Za-z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part[0]!.toUpperCase() + part.slice(1))
-    .join("");
+  const result = toPascalCase(name);
   return /^[0-9]/.test(result) ? `T${result}` : result || "T";
 }
 
