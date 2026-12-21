@@ -13,7 +13,7 @@ describe("OpenAPI", () => {
     });
     expect(schema.info.title).toBe("Test API");
     expect(schema.info.version).toBe("0.1.0");
-    expect(schema.paths?.["/books"].get?.parameters).toEqual([]);
+    expect(schema.paths?.["/books"].get?.parameters).toBeUndefined();
 
     expect(
       (schema.paths?.["/books"].post?.requestBody as any).content[
@@ -33,10 +33,9 @@ describe("OpenAPI", () => {
 
     expect(schema.paths?.["/authorized"]).toEqual({
       get: {
-        parameters: [],
         responses: {
           "200": {
-            description: "200 OK",
+            description: "OK",
             content: {
               "application/json": {
                 schema: {},
@@ -104,7 +103,7 @@ describe("OpenAPI", () => {
             ],
             responses: {
               "200": {
-                description: "200 OK",
+                description: "OK",
                 content: {
                   "application/json": {
                     schema: {
@@ -137,6 +136,68 @@ describe("OpenAPI", () => {
           },
         },
       },
+    });
+  });
+
+  test("describes parameters by the type they are parsed into", async () => {
+    const api = defineApi({ oas: { title: "Users", version: "1" } }).route(
+      "/users/:id",
+      {
+        GET: defineHandler(
+          {
+            authorize: () => true,
+            params: { id: z.coerce.number().pipe(z.int().min(0)) },
+            query: {
+              limit: z.coerce.number().pipe(z.int()).optional(),
+              sort: z.enum(["asc", "desc"]),
+            },
+          },
+          async (req) => TResponse.json(req.params().id),
+        ),
+      },
+    );
+
+    const spec = await generateOpenAPISchema(api);
+    expect(spec.info).toEqual({ title: "Users", version: "1" });
+    expect(spec.paths?.["/users/{id}"]?.get?.parameters).toEqual([
+      {
+        name: "id",
+        in: "path",
+        required: true,
+        schema: { type: "integer", minimum: 0, maximum: 9007199254740991 },
+      },
+      {
+        name: "limit",
+        in: "query",
+        required: false,
+        schema: {
+          type: "integer",
+          minimum: -9007199254740991,
+          maximum: 9007199254740991,
+        },
+      },
+      {
+        name: "sort",
+        in: "query",
+        required: true,
+        schema: { type: "string", enum: ["asc", "desc"] },
+      },
+    ]);
+  });
+
+  test("void responses have no content, path parameters without a schema are strings", async () => {
+    const api = defineApi().route("/things/:id", {
+      DELETE: defineHandler(
+        { authorize: () => true, response: z.void() },
+        async () => TResponse.void(),
+      ),
+    });
+    const spec = await generateOpenAPISchema(api);
+    expect(spec.paths?.["/things/{id}"]?.delete).toEqual({
+      parameters: [
+        { name: "id", in: "path", required: true, schema: { type: "string" } },
+      ],
+      responses: { "200": { description: "OK" } },
     });
   });
 });

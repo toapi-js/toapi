@@ -62,5 +62,5 @@ Unlike earlier versions of this client, subscribing does not keep the cache entr
 
 ## Related
 
-- [createFetchClient](/toapi/client/reference/create-fetch-client/)
+- [createClient](/toapi/client/reference/create-client/)
 - [Revalidation & subscriptions](/toapi/client/reference/revalidation/)

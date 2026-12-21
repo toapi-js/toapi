@@ -1,5 +1,8 @@
 {
   "compilerOptions": {
+    // `import openapi from "../openapi.json"` is typed by openapi.d.json.ts
+    "resolveJsonModule": true,
+    "allowArbitraryExtensions": true,
     "lib": ["ESNext", "DOM"],
     "target": "ESNext",
     "module": "Preserve",

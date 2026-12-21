@@ -2,18 +2,24 @@ import { defineHandler, TResponse } from "@toapi/server";
 import { db } from "../db";
 import { z } from "zod";
 
-const todo = z.object({
+// a row of the todos table
+const row = z.object({
   id: z.number(),
   text: z.string(),
   done: z.number().transform(Boolean),
 });
 
+export const Todo = z
+  .object({ id: z.number(), text: z.string(), done: z.boolean() })
+  .meta({ id: "Todo" });
+
 export const GET = defineHandler(
   {
     authorize: () => true,
+    response: Todo.array(),
   },
   async () => {
-    const todos = todo.array().parse(db.prepare("SELECT * FROM todos").all());
+    const todos = row.array().parse(db.prepare("SELECT * FROM todos").all());
     return TResponse.json(todos, { cache: { tags: ["todos"] } });
   },
 );
@@ -21,6 +27,7 @@ export const GET = defineHandler(
 export const POST = defineHandler(
   {
     authorize: () => true,
+    response: z.void(),
   },
   async (req) => {
     const formData = await req.formData();

@@ -25,7 +25,7 @@ class ApiDefinition<Routes extends Record<Path, unknown>> {
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `routes` | `Routes` | The map of registered route paths to their handler modules. Referenced as `typeof api` (or `typeof api.routes`) when constructing a [client](/toapi/client/). |
+| `routes` | `Routes` | The map of registered route paths to their handler modules. |
 | `cache` | [`Cache`](/toapi/server/reference/pub-sub/) | The cache / pub-sub instance. Pass it to [`streamRevalidatedTags`](/toapi/server/reference/stream-revalidated-tags/) when wiring the invalidation stream by hand. |
 | `oas` | `{ title, version }` \| `undefined` | The OpenAPI info, when provided to `defineApi`. Enables the `/__tapi/openapi.json` route. |
 | `logger` | [`Logger`](/toapi/server/reference/define-api/#logger-interface) \| `undefined` | The error logger used by the request handler. |
@@ -44,17 +44,19 @@ Invalidates cached responses tagged with any of `tags` by calling `cache.delete(
 await api.invalidate(["books"]);
 ```
 
-## Consuming the type on the client
+## Consuming the API on the client
+
+The client is built from the API's OpenAPI document, which [`generateOpenAPISchema`](/toapi/server/reference/generate-openapi-schema/) produces from the `ApiDefinition`:
 
 ```ts
 // api.ts
 export const api = defineApi().route("/books", import("./routes/books"));
 
 // client.ts
-import { createFetchClient } from "@toapi/client";
-import type { api } from "./api";
+import { createClient } from "@toapi/client";
+import openapi from "../openapi.json"; // written by @toapi/vite-plugin
 
-export const client = createFetchClient<typeof api.routes>("/api");
+export const client = createClient(openapi, "/api");
 ```
 
 ## Related

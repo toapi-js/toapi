@@ -7,6 +7,7 @@ export const GET = defineHandler(
     query: {
       who: z.string(),
     },
+    response: z.object({ message: z.string() }),
   },
   async (req) => {
     const { who } = req.query();

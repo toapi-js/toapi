@@ -1,4 +1,4 @@
-import { createFetchClient } from "@toapi/client";
+import { createClient } from "@toapi/client";
 import {
   createRequestHandler,
   defineApi,
@@ -9,6 +9,7 @@ import { act, render, screen } from "@testing-library/react";
 import { Suspense } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { z } from "zod/v4";
+import { openapiOf } from "./openapi.mock.js";
 import { useQuery } from "./use-query.js";
 
 /**
@@ -31,7 +32,7 @@ describe("useQuery on query change", () => {
   const handler = createRequestHandler(api);
 
   function Sut({ q }: { q: string }) {
-    const data = useQuery(client.thing.get({ q }));
+    const data = useQuery<any>(client.thing.get({ q }));
     return <div data-testid="sut">{data.message}</div>;
   }
 
@@ -41,7 +42,7 @@ describe("useQuery on query change", () => {
   const logger = {
     info: vi.fn(),
   };
-  const client = createFetchClient<typeof api.routes>("http://localhost", {
+  const client = createClient(openapiOf(api), "http://localhost", {
     fetch: async (url, init) => {
       if (url.includes("q=second")) await hold;
       return handler(new Request(url, init));

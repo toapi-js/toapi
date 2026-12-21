@@ -10,6 +10,10 @@ interface Options {
   onInvalidate(tags: string[]): Promise<void>;
   onConnect(): Promise<void>;
   logger?: Logger;
+  /** listen even outside the browser, e.g. in Node */
+  alwaysListen?: boolean;
+  /** stops listening when aborted */
+  signal?: AbortSignal;
 }
 
 export function listenForInvalidations(options: Options) {
@@ -17,7 +21,7 @@ export function listenForInvalidations(options: Options) {
 
   const warn = logger?.warn ?? console.warn;
 
-  if ("serviceWorker" in navigator) {
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", async (event) => {
       if (
         typeof event.data === "object" &&
@@ -45,7 +49,7 @@ export function listenForInvalidations(options: Options) {
     if (!navigator.serviceWorker.controller) {
       fetchInvalidationStream(options);
     }
-  } else if (typeof window !== "undefined") {
+  } else if (typeof window !== "undefined" || options.alwaysListen) {
     fetchInvalidationStream(options);
   }
 }
@@ -56,6 +60,7 @@ async function fetchInvalidationStream({
   invalidationsUrl,
   onConnect,
   logger,
+  signal,
 }: Options) {
   if (!invalidationsUrl) return;
 
@@ -64,8 +69,9 @@ async function fetchInvalidationStream({
 
   const MAX_ATTEMPTS = 500;
   for (let retry = 0; retry < MAX_ATTEMPTS; retry++) {
+    if (signal?.aborted) return;
     try {
-      const res = await fetch(invalidationsUrl, {});
+      const res = await fetch(invalidationsUrl, signal ? { signal } : {});
       if (!res.ok) throw `${res.status} ${res.statusText}`;
       if (!res.body) {
         throw `Invalidation stream response has no body`;
@@ -91,6 +97,7 @@ async function fetchInvalidationStream({
         }
       }
     } catch (error) {
+      if (signal?.aborted) return;
       const formattedError =
         error instanceof Error
           ? `${error.name} ${error.message}`
@@ -100,13 +107,14 @@ async function fetchInvalidationStream({
       );
     } finally {
       // error or stream ended, retry with exponential backoff
-      await new Promise((resolve) =>
-        // so the retry interval is roughly
-        // 0.55s, 0.61s, 0.66s, 0.73s
-        // growing exponentially up to 1.9hours and then stays constant
-        // for about 63 days before it throws an error
-        setTimeout(resolve, 500 * Math.pow(1.1, Math.min(retry, 100))),
-      );
+      if (!signal?.aborted)
+        await new Promise((resolve) =>
+          // so the retry interval is roughly
+          // 0.55s, 0.61s, 0.66s, 0.73s
+          // growing exponentially up to 1.9hours and then stays constant
+          // for about 63 days before it throws an error
+          setTimeout(resolve, 500 * Math.pow(1.1, Math.min(retry, 100))),
+        );
     }
   }
 

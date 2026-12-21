@@ -1,6 +1,6 @@
 import { defineHandler, TResponse, HttpError } from "@toapi/server";
 import { z } from "zod";
-import { contactsMap } from "./contacts";
+import { Contact, contactsMap } from "./contacts";
 
 const params = {
   id: z.string(),
@@ -10,6 +10,7 @@ export const GET = defineHandler(
   {
     params,
     authorize: () => true,
+    response: Contact,
   },
   async (req) => {
     const { id } = req.params();
@@ -30,6 +31,7 @@ export const PATCH = defineHandler(
       email: z.string().min(1).optional(),
       phone: z.string().optional(),
     }),
+    response: Contact,
   },
   async (req) => {
     const { id } = req.params();
@@ -48,6 +50,7 @@ export const DELETE = defineHandler(
   {
     params,
     authorize: () => true,
+    response: z.void(),
   },
   async (req) => {
     const { id } = req.params();

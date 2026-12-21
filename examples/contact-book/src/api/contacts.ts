@@ -1,12 +1,15 @@
 import { defineHandler, TResponse } from "@toapi/server";
 import { z } from "zod";
 
-export interface Contact {
-  id: string;
-  name: string;
-  email: string;
-  phone: string;
-}
+export const Contact = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    email: z.string(),
+    phone: z.string(),
+  })
+  .meta({ id: "Contact" });
+export type Contact = z.infer<typeof Contact>;
 
 let nextId = 1;
 export const contactsMap = new Map<string, Contact>();
@@ -14,6 +17,7 @@ export const contactsMap = new Map<string, Contact>();
 export const GET = defineHandler(
   {
     authorize: () => true,
+    response: Contact.array(),
   },
   async () => {
     const contacts = Array.from(contactsMap.values());
@@ -31,6 +35,7 @@ export const POST = defineHandler(
       email: z.string().min(1),
       phone: z.string().optional().default(""),
     }),
+    response: Contact,
   },
   async (req) => {
     const data = await req.data();
@@ -46,6 +51,7 @@ export const POST = defineHandler(
 export const DELETE = defineHandler(
   {
     authorize: () => true,
+    response: z.void(),
   },
   async () => {
     const ids = Array.from(contactsMap.keys());

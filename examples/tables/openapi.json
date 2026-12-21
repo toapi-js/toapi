@@ -1,0 +1,44 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "API",
+    "version": "0.0.0"
+  },
+  "paths": {
+    "/greet": {
+      "get": {
+        "parameters": [
+          {
+            "name": "who",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

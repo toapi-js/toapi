@@ -1,4 +1,4 @@
-import { createFetchClient } from "@toapi/client";
+import { createClient } from "@toapi/client";
 import type { Observable } from "@toapi/common";
 import {
   createRequestHandler,
@@ -16,6 +16,7 @@ import {
 } from "@testing-library/react";
 import { StrictMode, Suspense, useLayoutEffect, useState } from "react";
 import { describe, expect, test, vi } from "vitest";
+import { openapiOf } from "./openapi.mock.js";
 import { useQuery } from "./use-query.js";
 
 function deferred<T>() {
@@ -37,7 +38,7 @@ function setup() {
     .route("/item", route)
     .route("/parent", route)
     .route("/child", route);
-  const client = createFetchClient<typeof api.routes>("http://localhost", {
+  const client = createClient(openapiOf(api), "http://localhost", {
     fetch,
     invalidationsUrl: false,
   });
@@ -201,7 +202,7 @@ describe("query identity during revalidation", () => {
     const logger = {
       info: vi.fn(),
     };
-    const client = createFetchClient<typeof api.routes>("http://localhost", {
+    const client = createClient(openapiOf(api), "http://localhost", {
       fetch: (url, init) => requestHandler(new Request(url, init)),
       logger,
     });

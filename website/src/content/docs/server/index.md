@@ -60,19 +60,19 @@ import { api } from "./api";
 export const handler = createRequestHandler(api, { basePath: "/api" });
 ```
 
-Consume it from the browser with the shared types — see [`@toapi/client`](/toapi/client/):
+Consume it from the browser with a client built from the API's OpenAPI document — see [`@toapi/client`](/toapi/client/):
 
 ```ts
 // Client usage
-import { createFetchClient } from "@toapi/client";
-import type { api } from "./api";
+import { createClient } from "@toapi/client";
+import openapi from "../openapi.json";
 
-const client = createFetchClient<typeof api.routes>("/api");
+const client = createClient(openapi, "/api");
 const { message } = await client.hello.get();
 ```
 
 :::tip
-The client is typed entirely from `typeof api` — there is no generated SDK to keep in sync.
+With [`@toapi/vite-plugin`](/toapi/vite-plugin/), `openapi.json` and its types are rewritten whenever the dev server reloads the API, so the client stays in sync. Rust Toapi clients can be generated from the same document.
 :::
 
 ## API reference

@@ -1,4 +1,4 @@
-import { createFetchClient, type GetRoute } from "@toapi/client";
+import { createClient, type GetRoute } from "@toapi/client";
 import {
   createRequestHandler,
   defineApi,
@@ -9,6 +9,7 @@ import { act, render, screen } from "@testing-library/react";
 import { Suspense } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod/v4";
+import { openapiOf } from "./openapi.mock.js";
 import { useQuery } from "./use-query.js";
 
 describe("useQuery", () => {
@@ -42,10 +43,10 @@ describe("useQuery", () => {
   const logger = {
     info: vi.fn(),
   };
-  let client: ReturnType<typeof createFetchClient<typeof api.routes>>;
+  let client: any;
 
   beforeEach(() => {
-    client = createFetchClient<typeof api.routes>("http://localhost", {
+    client = createClient(openapiOf(api), "http://localhost", {
       fetch: (url, init) => handler(new Request(url, init)),
       logger,
     });
@@ -53,7 +54,7 @@ describe("useQuery", () => {
 
   test("Without Query", async () => {
     function Sut() {
-      const data = useQuery(client.noQuery.get());
+      const data = useQuery<any>(client.noQuery.get());
       return <div>{data.message}</div>;
     }
 
@@ -70,7 +71,7 @@ describe("useQuery", () => {
 
   test("With Query", async () => {
     function Sut() {
-      const data = useQuery(client.withQuery.get({ q: "test" }));
+      const data = useQuery<any>(client.withQuery.get({ q: "test" }));
       return <div>{data.message}</div>;
     }
 
@@ -164,17 +165,14 @@ describe("useQuery", () => {
       });
 
       const handler = createRequestHandler(api);
-      const client = createFetchClient<typeof api.routes>(
-        "http://localhost:3000",
-        {
-          fetch: (url, init) => handler(new Request(url, init)),
-          logger,
-          invalidationsUrl: false,
-        },
-      );
+      const client = createClient(openapiOf(api), "http://localhost:3000", {
+        fetch: (url, init) => handler(new Request(url, init)),
+        logger,
+        invalidationsUrl: false,
+      });
 
       function Sut() {
-        const data = useQuery(client.things.get());
+        const data = useQuery<any>(client.things.get());
 
         return <div data-testid="sut">{JSON.stringify(data)}</div>;
       }

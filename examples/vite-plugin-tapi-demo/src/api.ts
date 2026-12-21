@@ -7,6 +7,7 @@ export const api = defineApi()
       {
         authorize: () => true,
         query: { name: z.string().optional() },
+        response: z.object({ greeting: z.string() }),
       },
       async (req) => {
         const { name = "world" } = req.query();
@@ -15,10 +16,19 @@ export const api = defineApi()
     ),
   })
   .route("/whoami", {
-    GET: defineHandler({ authorize: () => true }, async () => {
-      return TResponse.json({
-        foo: process.env.FOO ?? null,
-        bar: process.env.BAR ?? null,
-      });
-    }),
+    GET: defineHandler(
+      {
+        authorize: () => true,
+        response: z.object({
+          foo: z.string().nullable(),
+          bar: z.string().nullable(),
+        }),
+      },
+      async () => {
+        return TResponse.json({
+          foo: process.env.FOO ?? null,
+          bar: process.env.BAR ?? null,
+        });
+      },
+    ),
   });

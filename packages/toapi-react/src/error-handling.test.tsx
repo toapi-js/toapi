@@ -1,5 +1,5 @@
 import { act, render } from "@testing-library/react";
-import { createFetchClient, HttpError } from "@toapi/client";
+import { createClient, HttpError } from "@toapi/client";
 import {
   createRequestHandler,
   defineApi,
@@ -9,6 +9,7 @@ import {
 import { Suspense } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { openapiOf } from "./openapi.mock.js";
 import { useQuery } from "./use-query.js";
 
 describe("useQuery error handling", () => {
@@ -28,13 +29,13 @@ describe("useQuery error handling", () => {
     error: vi.fn(),
     info: vi.fn(),
   };
-  let client = createFetchClient<typeof api.routes>("http://localhost", {
+  let client = createClient(openapiOf(api), "http://localhost", {
     fetch: (url, init) => requestHandler(new Request(url, init)),
     logger: clientLogger,
   });
 
   beforeEach(() => {
-    client = createFetchClient<typeof api.routes>("http://localhost", {
+    client = createClient(openapiOf(api), "http://localhost", {
       fetch: (url, init) => requestHandler(new Request(url, init)),
       logger: clientLogger,
     });
@@ -42,7 +43,7 @@ describe("useQuery error handling", () => {
 
   test("ErrorBoundary in Suspense", async () => {
     function Sut() {
-      useQuery(client.throws.get());
+      useQuery<any>(client.throws.get());
       return "sut";
     }
 
@@ -61,7 +62,7 @@ describe("useQuery error handling", () => {
 
   test("Suspense in ErrorBoundary", async () => {
     function Sut() {
-      useQuery(client.throws.get());
+      useQuery<any>(client.throws.get());
       return "sut";
     }
 
@@ -83,7 +84,7 @@ describe("useQuery error handling", () => {
       return TResponse.json({ ok: true }, { cache: { tags: ["foo"] } });
     });
     function Sut() {
-      const data = useQuery(client.throws.get());
+      const data = useQuery<any>(client.throws.get());
 
       return data.ok ? "ok" : "nope";
     }

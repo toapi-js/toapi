@@ -1,4 +1,6 @@
-import { createRequestHandler } from "@toapi/server";
+import { createRequestHandler, generateOpenAPISchema } from "@toapi/server";
+import { writeTypes } from "@toapi/client/codegen";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { loadEnv } from "vite";
@@ -26,11 +28,36 @@ export interface TapiPluginOptions {
    * Default: `[]` — everything is bundled.
    */
   external?: (string | RegExp)[];
+  /**
+   * Where the dev server writes the API's OpenAPI document, resolved against
+   * the Vite root, or `false` to not write it. Default: `"openapi.json"`.
+   *
+   * It is rewritten whenever the API reloads, together with the types for it
+   * (`openapi.d.json.ts`), so a client built from it with `createClient`
+   * from `@toapi/client` stays in sync with the server.
+   */
+  openapi?: string | false;
+}
+
+/**
+ * Writes the OpenAPI document of `api` and its types. Files that are up to
+ * date are left alone, so the watcher doesn't fire again.
+ */
+export async function writeOpenAPI(
+  api: Parameters<typeof generateOpenAPISchema>[0],
+  file: string,
+) {
+  const document = await generateOpenAPISchema(api);
+  const contents = JSON.stringify(document, null, 2) + "\n";
+  const existing = await readFile(file, "utf8").catch(() => undefined);
+  if (existing !== contents) await writeFile(file, contents);
+  await writeTypes(file, document);
 }
 
 export default function tapi(options: TapiPluginOptions = {}): Plugin {
   const entryOption = options.entry ?? "src/api.ts";
   const basePath = options.basePath ?? "/api";
+  const openapiOption = options.openapi ?? "openapi.json";
 
   let userOutDirBase = "dist";
   let resolvedEntry = "";
@@ -38,6 +65,7 @@ export default function tapi(options: TapiPluginOptions = {}): Plugin {
   let serverOutDir = "";
   let isBuildCommand = false;
   let currentHandler: ApiHandler | undefined;
+  let openapiFile: string | undefined;
 
   return {
     name: "vite-plugin-tapi",
@@ -65,6 +93,10 @@ export default function tapi(options: TapiPluginOptions = {}): Plugin {
         ? entryOption
         : path.resolve(config.root, entryOption);
       resolvedRoot = config.root;
+      openapiFile =
+        openapiOption === false
+          ? undefined
+          : path.resolve(config.root, openapiOption);
       serverOutDir = path.resolve(config.root, userOutDirBase);
       isBuildCommand = config.command === "build";
     },
@@ -99,6 +131,13 @@ export default function tapi(options: TapiPluginOptions = {}): Plugin {
         currentHandler = createRequestHandler(mod.api, {
           basePath,
         });
+        if (openapiFile) {
+          try {
+            await writeOpenAPI(mod.api, openapiFile);
+          } catch (err) {
+            console.error("[vite-plugin-tapi] writing OpenAPI failed:", err);
+          }
+        }
       };
 
       try {
@@ -110,7 +149,12 @@ export default function tapi(options: TapiPluginOptions = {}): Plugin {
 
       vite.middlewares.use(createApiMiddleware(() => currentHandler, basePath));
 
-      const onChange = async () => {
+      const generated = openapiFile
+        ? [openapiFile, openapiFile.replace(/\.json$/, "") + ".d.json.ts"]
+        : [];
+      const onChange = async (file: string) => {
+        // our own output doesn't change the API
+        if (generated.includes(path.resolve(file))) return;
         vite.moduleGraph.invalidateAll();
         try {
           await loadHandler();

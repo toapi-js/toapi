@@ -20,7 +20,7 @@ pnpm add @toapi/react
 
 ## Quick start
 
-Create a client once (see [`createFetchClient`](/toapi/client/reference/create-fetch-client/)), then read from it inside a component with `useQuery`.
+Create a client once (see [`createClient`](/toapi/client/reference/create-client/)), then read from it inside a component with `useQuery`.
 
 ```tsx
 import { useQuery } from "@toapi/react";

@@ -24,7 +24,8 @@
     "release": "pnpm build && pnpm publish --no-git-checks"
   },
   "dependencies": {
-    "srvx": "^1.0.0"
+    "srvx": "^1.0.0",
+    "@toapi/client": "workspace:^"
   },
   "peerDependencies": {
     "@toapi/server": "workspace:^",
