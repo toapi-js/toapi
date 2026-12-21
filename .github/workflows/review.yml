@@ -38,8 +38,8 @@ jobs:
       - name: Review, or memorize and archive when the PR closed
         env:
           GH_TOKEN: ${{ github.token }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          REVIEW_MODEL: anthropic/claude-opus-5-5
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REVIEW_MODEL: openai/gpt-6-luna
           ORCHESTRA_REVIEW_STATE_DIR: ${{ runner.temp }}/review-state
         run: npx --yes orchestra-review@0.1
       - uses: actions/cache/save@v4
