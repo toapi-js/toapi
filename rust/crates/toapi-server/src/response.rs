@@ -37,7 +37,8 @@ pub(crate) fn now_ms() -> u64 {
 /// [`Cache`](crate::Cache), under the request's URL, until its TTL (or the
 /// API's default TTL) runs out or one of its tags is invalidated. A response
 /// with neither is never stored, and neither is the response of a handler
-/// that reads [`Auth`](crate::Auth), since it may depend on who asks.
+/// that reads the value of its [`Auth`](crate::Auth), since it may depend on
+/// who asks.
 ///
 /// ```ignore
 /// Ok(Cached::new(user).tags([format!("user:{id}"), "users".into()]).ttl(Duration::from_secs(60)))

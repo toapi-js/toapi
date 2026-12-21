@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     body::Body,
+    extract::FromRequestParts,
     extract::{OriginalUri, Request},
     handler::Handler,
     http::{StatusCode, header, request::Parts},
@@ -11,7 +12,7 @@ use axum::{
 use toapi_core::{Cache, CacheEntry, Lookup};
 
 use crate::{
-    auth::{Authorize, Authorized},
+    auth::AuthSlot,
     response::{TagInfo, TagKind, now_ms},
 };
 
@@ -25,20 +26,15 @@ pub(crate) struct ServerContext {
 
 /// Serves one route method, like the TypeScript request handler:
 ///
-/// 1. `authorize`; on `Err` its response is returned and nothing else runs
-/// 2. if `cached` (queries whose handler doesn't read `Auth<A>`), the cache:
-///    a stored response is returned as is
-/// 3. the handler
-/// 4. if `cached`, a successful response that set tags or a TTL is stored
-pub(crate) async fn serve<Au, AuArgs, H, T, S>(
-    authorize: Au,
-    handler: H,
-    state: S,
-    req: Request,
-    cached: bool,
-) -> Response
+/// 1. the `A` of the handler's `Auth<A>`; when it rejects the request, its
+///    rejection is returned and nothing else runs
+/// 2. for queries, the cache: a stored response is returned as is
+/// 3. the handler, which gets the `A` from step 1
+/// 4. for queries whose handler didn't read its `Auth<A>`, a successful
+///    response that set tags or a TTL is stored
+pub(crate) async fn serve<Au, H, T, S>(handler: H, state: S, req: Request, query: bool) -> Response
 where
-    Au: Authorize<AuArgs, S>,
+    Au: FromRequestParts<S> + Send + 'static,
     H: Handler<T, S>,
     S: Clone + Send + Sync + 'static,
 {
@@ -51,13 +47,14 @@ where
             .into_response();
     };
 
-    let auth = match authorize.authorize(&mut parts, &state).await {
+    let auth = match Au::from_request_parts(&mut parts, &state).await {
         Ok(auth) => auth,
-        Err(res) => return res,
+        Err(rejection) => return rejection.into_response(),
     };
-    parts.extensions.insert(Authorized(auth));
+    let slot = AuthSlot::new(auth);
+    parts.extensions.insert(slot.clone());
 
-    let lookup = if cached {
+    let lookup = if query {
         let key = cache_key(&parts);
         match context.cache.get(&key).await {
             Lookup::Hit(entry) => return cached_response(entry),
@@ -69,8 +66,10 @@ where
 
     let res = handler.call(Request::from_parts(parts, body), state).await;
     match lookup {
-        Some((key, token)) => store(&context, key, token, res).await,
-        None => res,
+        // a response that depends on who asks must not be served to anyone
+        // else, like `authUsed` in the TypeScript server
+        Some((key, token)) if !slot.used() => store(&context, key, token, res).await,
+        _ => res,
     }
 }
 
