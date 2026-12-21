@@ -4,6 +4,7 @@ use axum::response::IntoResponse;
 use schemars::JsonSchema;
 
 use crate::{
+    auth::Auth,
     openapi::{Generators, OperationDoc, OperationInput},
     response::{Cached, Invalidates},
 };
@@ -42,21 +43,33 @@ impl<K, T: HandlerOutput<K>, E: IntoResponse> HandlerOutput<K> for Result<T, E> 
 }
 
 /// An async handler function whose arguments and return type describe an
-/// OpenAPI operation. Implemented for async functions of up to 12 arguments.
+/// OpenAPI operation. Implemented for async functions whose first argument
+/// is [`Auth<A>`], followed by up to 11 extractors.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a valid toapi handler",
+    note = "handlers take `Auth<A>` as their first argument (`Auth<Public>` for public routes), then extractors that implement `OperationInput`"
+)]
 pub trait DocumentedHandler<Args, K> {
+    /// The `A` of the handler's `Auth<A>`.
+    type Auth;
+
     fn document(op: &mut OperationDoc, generators: &mut Generators);
 }
 
 macro_rules! impl_documented_handler {
     ($($arg:ident),*) => {
-        impl<F, Fut, K, $($arg,)*> DocumentedHandler<($($arg,)*), K> for F
+        impl<F, Fut, K, Au, $($arg,)*> DocumentedHandler<(Auth<Au>, $($arg,)*), K> for F
         where
-            F: FnOnce($($arg),*) -> Fut,
+            F: FnOnce(Auth<Au>, $($arg),*) -> Fut,
             Fut: Future,
             Fut::Output: HandlerOutput<K>,
+            Au: OperationInput,
             $($arg: OperationInput,)*
         {
+            type Auth = Au;
+
             fn document(op: &mut OperationDoc, generators: &mut Generators) {
+                <Au as OperationInput>::document(op, generators);
                 $(<$arg as OperationInput>::document(op, generators);)*
                 <Fut::Output as HandlerOutput<K>>::document(op, generators);
             }
@@ -76,4 +89,3 @@ impl_documented_handler!(A1, A2, A3, A4, A5, A6, A7, A8);
 impl_documented_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9);
 impl_documented_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10);
 impl_documented_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11);
-impl_documented_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12);

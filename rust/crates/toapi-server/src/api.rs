@@ -1,13 +1,8 @@
-use std::{
-    any::{TypeId, type_name},
-    future::Future,
-    sync::Arc,
-    time::Duration,
-};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{FromRequestParts, Request, State},
     handler::Handler,
     http::{Method, request::Parts},
     middleware,
@@ -16,7 +11,6 @@ use axum::{
 use toapi_core::{Cache, INVALIDATIONS_ROUTE, OPENAPI_ROUTE};
 
 use crate::{
-    auth::Authorize,
     cache::PubSub,
     handler::{DocumentedHandler, MutationKind, QueryKind},
     invalidation::{FilterFactory, StreamConfig, TagFilter, invalidation_stream, tag_middleware},
@@ -33,29 +27,26 @@ type DocFn = fn(&mut Generators) -> OperationDoc;
 struct Operation {
     method: Method,
     document: DocFn,
-    /// The type the route's `authorize` returns, for checking `Auth<A>`.
-    auth: (TypeId, &'static str),
 }
 
-/// The OpenAPI operation of a route method: what `authorize` and the handler
-/// contribute.
-fn document<Au, AuArgs, H, A, K, S>(generators: &mut Generators) -> OperationDoc
+/// The OpenAPI operation of a route method: what the handler's arguments
+/// (including its `Auth<A>`) and return type contribute.
+fn document<H, A, K>(generators: &mut Generators) -> OperationDoc
 where
-    Au: Authorize<AuArgs, S>,
     H: DocumentedHandler<A, K>,
 {
     let mut op = OperationDoc::default();
-    Au::document(&mut op, generators);
     H::document(&mut op, generators);
     op
 }
 
 /// The handlers of one route, built with [`get`], [`post`], [`put`],
 /// [`patch`] and [`delete`] and chained like axum's `MethodRouter`:
-/// `get(public, list_users).post(signed_in, create_user)`.
+/// `get(list_users).post(create_user)`.
 ///
-/// Each takes the route's [`Authorize`] first, like the `authorize` of a
-/// TypeScript handler, then the handler.
+/// Every handler takes [`Auth<A>`](crate::Auth) as its first argument, which
+/// decides whether a request may reach it, like the `authorize` of a
+/// TypeScript handler.
 pub struct MethodRoutes<S> {
     router: MethodRouter<S>,
     operations: Vec<Operation>,
@@ -64,16 +55,15 @@ pub struct MethodRoutes<S> {
 macro_rules! method_fns {
     ($($name:ident => $method:ident, $kind:ty, $query:literal;)*) => {
         $(
-            #[doc = concat!("Routes `", stringify!($method), "` requests through `authorize` to `handler`.")]
-            pub fn $name<Au, AuArgs, H, T, A, S>(authorize: Au, handler: H) -> MethodRoutes<S>
+            #[doc = concat!("Routes `", stringify!($method), "` requests to `handler`, through its `Auth<A>`.")]
+            pub fn $name<H, T, A, S>(handler: H) -> MethodRoutes<S>
             where
-                Au: Authorize<AuArgs, S>,
-                AuArgs: 'static,
                 H: Handler<T, S> + DocumentedHandler<A, $kind>,
+                <H as DocumentedHandler<A, $kind>>::Auth: FromRequestParts<S> + Send + 'static,
                 T: 'static,
                 S: Clone + Send + Sync + 'static,
             {
-                MethodRoutes::new().$name(authorize, handler)
+                MethodRoutes::new().$name(handler)
             }
         )*
 
@@ -86,31 +76,29 @@ macro_rules! method_fns {
             }
 
             $(
-                #[doc = concat!("Routes `", stringify!($method), "` requests through `authorize` to `handler`.")]
-                pub fn $name<Au, AuArgs, H, T, A>(mut self, authorize: Au, handler: H) -> Self
+                #[doc = concat!("Routes `", stringify!($method), "` requests to `handler`, through its `Auth<A>`.")]
+                pub fn $name<H, T, A>(mut self, handler: H) -> Self
                 where
-                    Au: Authorize<AuArgs, S>,
-                    AuArgs: 'static,
                     H: Handler<T, S> + DocumentedHandler<A, $kind>,
+                    <H as DocumentedHandler<A, $kind>>::Auth: FromRequestParts<S> + Send + 'static,
                     T: 'static,
                 {
                     assert!(
                         !self.operations.iter().any(|op| op.method == Method::$method),
                         concat!("route already has a ", stringify!($method), " handler"),
                     );
-                    let document = document::<Au, AuArgs, H, A, $kind, S>;
-                    // a response that depends on who asks must not be served
-                    // to anyone else, so handlers reading `Auth<A>` skip the
-                    // server cache, like `authUsed` in the TypeScript server
-                    let cached = $query && document(&mut Generators::new()).auth.is_none();
                     let route = move |State(state): State<S>, req: Request| {
-                        serve::<Au, AuArgs, H, T, S>(authorize.clone(), handler.clone(), state, req, cached)
+                        serve::<<H as DocumentedHandler<A, $kind>>::Auth, H, T, S>(
+                            handler.clone(),
+                            state,
+                            req,
+                            $query,
+                        )
                     };
                     self.router = self.router.$name(route);
                     self.operations.push(Operation {
                         method: Method::$method,
-                        document,
-                        auth: (TypeId::of::<Au::Auth>(), type_name::<Au::Auth>()),
+                        document: document::<H, A, $kind>,
                     });
                     self
                 }
@@ -171,9 +159,8 @@ impl<S: Clone + Send + Sync + 'static> Api<S> {
     ///
     /// # Panics
     ///
-    /// If the path is invalid, already registered, its placeholders don't
-    /// match the handlers' `Path<T>` extractors, or a handler's `Auth<A>`
-    /// isn't what the route's `authorize` returns.
+    /// If the path is invalid, already registered, or its placeholders don't
+    /// match the handlers' `Path<T>` extractors.
     pub fn route(mut self, path: &str, routes: MethodRoutes<S>) -> Self {
         let template_params = toapi_core::path_params(path).unwrap_or_else(|e| panic!("{e}"));
         assert!(
@@ -181,20 +168,8 @@ impl<S: Clone + Send + Sync + 'static> Api<S> {
             "route `{path}` is registered twice"
         );
         let mut generators = Generators::new();
-        for Operation {
-            method,
-            document,
-            auth,
-        } in &routes.operations
-        {
+        for Operation { method, document } in &routes.operations {
             let doc = document(&mut generators);
-            if let Some((expected, name)) = doc.auth {
-                assert!(
-                    expected == auth.0,
-                    "{method} {path}: the handler extracts Auth<{name}>, but its authorize returns {}",
-                    auth.1
-                );
-            }
             let mut provided: Vec<String> = doc
                 .path
                 .as_ref()
