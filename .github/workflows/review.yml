@@ -8,9 +8,9 @@ permissions:
   contents: read
   pull-requests: write
 
-# Runs share one state cache; serialize them so none overwrites another's state.
+# Serialize runs per PR so none overwrites another's session state.
 concurrency:
-  group: orchestra-review
+  group: orchestra-review-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
 jobs:
