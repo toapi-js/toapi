@@ -22,8 +22,9 @@ pub(crate) struct Field {
 pub(crate) enum Body {
     /// An object body: one setter per field.
     Fields { ty: Ident, fields: Vec<Field> },
-    /// Any other body: one `.body(..)` setter.
-    Whole { ty: Ident },
+    /// Any other body, or one that may be left out (`requestBody.required`
+    /// isn't true): one `.body(..)` setter, required only if the body is.
+    Whole { ty: Ident, required: bool },
 }
 
 pub(crate) struct Operation {
@@ -482,7 +483,10 @@ impl Generator {
                 });
                 quote!(body: #ty { #(#inits,)* },)
             }
-            Body::Whole { .. } => quote!(body: self.body.unwrap(),),
+            Body::Whole { required: true, .. } => quote!(body: self.body.unwrap(),),
+            Body::Whole {
+                required: false, ..
+            } => quote!(body: self.body,),
         });
 
         let bounds = quote!(#(#generics: ::toapi_client::state::IsSet),*);
@@ -623,11 +627,11 @@ fn setters(operation: &Operation) -> Vec<Setter> {
                 });
             }
         }
-        Some(Body::Whole { ty }) => setters.push(Setter {
+        Some(Body::Whole { ty, required }) => setters.push(Setter {
             name: name(&format_ident!("body"), "request", &mut taken),
             store: format_ident!("body"),
             inner: quote!(#ty),
-            required: true,
+            required: *required,
             query_field: None,
             body_field: None,
         }),
@@ -637,17 +641,22 @@ fn setters(operation: &Operation) -> Vec<Setter> {
 }
 
 /// The setter name for a field: the field's own name, or `{prefix}_{name}`
-/// when that is taken by a builder method or another setter.
+/// when that is taken by a builder method or another setter, or
+/// `{prefix}_{name}_2`, `_3`, … when that is taken too.
 fn name(field: &Ident, prefix: &str, taken: &mut BTreeSet<String>) -> Ident {
     let plain = field.to_string();
     let plain = plain.trim_start_matches("r#");
     if taken.insert(plain.to_string()) {
-        field.clone()
-    } else {
-        let prefixed = format!("{prefix}_{plain}");
-        taken.insert(prefixed.clone());
-        format_ident!("{}", prefixed)
+        return field.clone();
     }
+    let prefixed = format!("{prefix}_{plain}");
+    let mut candidate = prefixed.clone();
+    let mut n = 1;
+    while !taken.insert(candidate.clone()) {
+        n += 1;
+        candidate = format!("{prefixed}_{n}");
+    }
+    format_ident!("{}", candidate)
 }
 
 fn required_setters(operation: &Operation) -> Vec<Ident> {
@@ -656,4 +665,22 @@ fn required_setters(operation: &Operation) -> Vec<Ident> {
         .filter(|s| s.required)
         .map(|s| s.name)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_setter_names_stay_unique() {
+        // `watch` is a builder method; a `query_watch` field claims the
+        // fallback name first
+        let mut taken = BTreeSet::from(["watch".to_string()]);
+        let first = name(&format_ident!("query_watch"), "query", &mut taken);
+        let second = name(&format_ident!("watch"), "query", &mut taken);
+        let third = name(&format_ident!("watch"), "query", &mut taken);
+        assert_eq!(first.to_string(), "query_watch");
+        assert_eq!(second.to_string(), "query_watch_2");
+        assert_eq!(third.to_string(), "query_watch_3");
+    }
 }

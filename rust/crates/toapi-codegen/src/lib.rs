@@ -542,19 +542,41 @@ impl Generator {
                     .unwrap_or_default(),
                 None => body_name.clone(),
             };
+            // `requestBody.required` defaults to false: the body may be left out
+            let required = operation
+                .pointer("/requestBody/required")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             operation_body = Some(match self.structs.get(&struct_name) {
-                Some(fields) => Body::Fields {
+                // field setters only where the body is always sent; an
+                // optional body is set or left out as a whole
+                Some(fields) if required => Body::Fields {
                     ty: ident.clone(),
                     fields: fields.clone(),
                 },
-                None => Body::Whole { ty: ident.clone() },
+                _ => Body::Whole {
+                    ty: ident.clone(),
+                    required,
+                },
             });
-            fields.push(quote!(pub body: #ident));
-            methods.push(quote! {
-                fn body(&self) -> Result<Option<Vec<u8>>, ::toapi_client::Error> {
-                    ::toapi_client::__private::json_body(&self.body)
-                }
-            });
+            if required {
+                fields.push(quote!(pub body: #ident));
+                methods.push(quote! {
+                    fn body(&self) -> Result<Option<Vec<u8>>, ::toapi_client::Error> {
+                        ::toapi_client::__private::json_body(&self.body)
+                    }
+                });
+            } else {
+                fields.push(quote!(pub body: Option<#ident>));
+                methods.push(quote! {
+                    fn body(&self) -> Result<Option<Vec<u8>>, ::toapi_client::Error> {
+                        match &self.body {
+                            Some(body) => ::toapi_client::__private::json_body(body),
+                            None => Ok(None),
+                        }
+                    }
+                });
+            }
         }
 
         let response_name = toapi_core::response_body_type_name(&name);
@@ -664,7 +686,7 @@ mod tests {
                     },
                     "put": {
                         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "format": "uint64" } }],
-                        "requestBody": { "content": { "application/json": { "schema": {
+                        "requestBody": { "required": true, "content": { "application/json": { "schema": {
                             "type": "object",
                             "properties": { "name": { "type": "string" }, "role": { "enum": ["admin", "member"], "type": "string" } },
                             "required": ["name", "role"]
@@ -706,6 +728,36 @@ mod tests {
         ] {
             assert!(code.contains(expected), "missing `{expected}` in\n{code}");
         }
+    }
+
+    #[test]
+    fn optional_request_bodies_can_be_left_out() {
+        let spec = json!({
+            "paths": {
+                "/users": {
+                    "post": {
+                        // `requestBody.required` defaults to false
+                        "requestBody": { "content": { "application/json": { "schema": {
+                            "type": "object",
+                            "properties": { "name": { "type": "string" } },
+                            "required": ["name"]
+                        } } } },
+                        "responses": { "200": { "description": "OK" } }
+                    }
+                }
+            }
+        });
+        let code = generate(&spec).unwrap();
+        for expected in [
+            "pub body: Option<PostUsersRequestBody>,",
+            "None => Ok(None),",
+            // a body setter that isn't tracked as required, and no field setters
+            "pub fn body(mut self, value: PostUsersRequestBody) -> Self",
+            "pub struct PostUsersCall {",
+        ] {
+            assert!(code.contains(expected), "missing `{expected}` in\n{code}");
+        }
+        assert!(!code.contains("pub fn name("), "{code}");
     }
 
     #[test]
