@@ -22,8 +22,9 @@ pub(crate) struct Field {
 pub(crate) enum Body {
     /// An object body: one setter per field.
     Fields { ty: Ident, fields: Vec<Field> },
-    /// Any other body: one `.body(..)` setter.
-    Whole { ty: Ident },
+    /// Any other body, or one that may be left out (`requestBody.required`
+    /// isn't true): one `.body(..)` setter, required only if the body is.
+    Whole { ty: Ident, required: bool },
 }
 
 pub(crate) struct Operation {
@@ -482,7 +483,10 @@ impl Generator {
                 });
                 quote!(body: #ty { #(#inits,)* },)
             }
-            Body::Whole { .. } => quote!(body: self.body.unwrap(),),
+            Body::Whole { required: true, .. } => quote!(body: self.body.unwrap(),),
+            Body::Whole {
+                required: false, ..
+            } => quote!(body: self.body,),
         });
 
         let bounds = quote!(#(#generics: ::toapi_client::state::IsSet),*);
@@ -623,11 +627,11 @@ fn setters(operation: &Operation) -> Vec<Setter> {
                 });
             }
         }
-        Some(Body::Whole { ty }) => setters.push(Setter {
+        Some(Body::Whole { ty, required }) => setters.push(Setter {
             name: name(&format_ident!("body"), "request", &mut taken),
             store: format_ident!("body"),
             inner: quote!(#ty),
-            required: true,
+            required: *required,
             query_field: None,
             body_field: None,
         }),

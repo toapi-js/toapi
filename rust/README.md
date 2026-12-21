@@ -171,6 +171,9 @@ let mut live = api.users.id(123).get().watch();             // Stream<Item = Res
 - `.query(..)` and `.body(..)` take a whole query or body struct instead,
   e.g. `api.users.post().body(new_user)`. A whole body sets all of its
   required fields; individual setters can still follow it.
+- A body the document doesn't mark as required (`requestBody.required`
+  defaults to false) has only `.body(..)`, and leaving it out sends no body.
+  `toapi-server` marks every `Json<T>` body as required.
 - Only GET calls have `.watch()`.
 - Queries are cached by URL the moment they start, so concurrent queries for
   the same URL share one request. Each response is parsed once; queries and
