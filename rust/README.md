@@ -32,17 +32,17 @@ same as in the TypeScript packages.
 ## Server: define the API
 
 The handler signatures are the definition. GET handlers return `Cached<T>`,
-mutations return `Invalidates<T>`; anything else doesn't compile. Every route
-method takes an `authorize` first, like the `authorize` of a TypeScript
+mutations return `Invalidates<T>`; anything else doesn't compile. The first
+argument of every handler is `Auth<A>`, like the `authorize` of a TypeScript
 handler.
 
 ```rust
-/// Runs before the cache and the handler; `Err` is the response.
-async fn signed_in(session: Session) -> Result<User, HttpError> {
-    session.user().ok_or_else(HttpError::unauthorized)
-}
+/// The signed in user. As `Auth<Session>` it runs before the cache and the
+/// handler; a rejection is the response.
+impl<S: Send + Sync> FromRequestParts<S> for Session { .. }
 
 async fn get_user(
+    _: Auth<Public>, // every request may call it
     State(state): State<AppState>,
     Path(UserPath { id }): Path<UserPath>,
 ) -> Result<Cached<User>, HttpError> {
@@ -51,20 +51,20 @@ async fn get_user(
 }
 
 async fn update_user(
-    Auth(user): Auth<User>, // what `signed_in` returned
+    session: Auth<Session>, // only signed in users may call it
     State(state): State<AppState>,
     Path(UserPath { id }): Path<UserPath>,
     Json(body): Json<NewUser>,
 ) -> Result<Invalidates<User>, HttpError> {
-    let user = state.update(id, body)?;
+    let user = state.update(id, body, &session.name)?;
     Ok(Invalidates::new(user).tags(["users".to_string(), format!("user:{id}")]))
 }
 
 pub fn api() -> Api<AppState> {
     Api::new("Users", "1.0.0")
         .cache(Arc::new(InMemoryCache::new()))
-        .route("/users", get(public, list_users).post(signed_in, create_user))
-        .route("/users/{id}", get(public, get_user).put(signed_in, update_user))
+        .route("/users", get(list_users).post(create_user))
+        .route("/users/{id}", get(get_user).put(update_user))
 }
 
 let router = axum::Router::new()
@@ -72,10 +72,10 @@ let router = axum::Router::new()
     .with_state(AppState::default());
 ```
 
-- `authorize` is an async function whose arguments are extractors that don't
-  read the body, returning `Result<A, E>`. `public` lets every request
-  through. Handlers read `A` with the `Auth<A>` extractor; `route` panics when
-  a handler's `Auth<A>` isn't what its `authorize` returns.
+- `A` in `Auth<A>` is an extractor that doesn't read the body
+  (`FromRequestParts`). It runs before the cache lookup; when it rejects a
+  request, the rejection is the response. `Public` accepts every request.
+  A handler without `Auth<A>` first doesn't compile.
 - Every extractor implements `OperationInput`, which feeds the OpenAPI
   document. `Path`, `Query`, `Json`, `State`, `Extension`, `HeaderMap`,
   `Method`, `Uri`, `RequestCache` and `Auth` are covered; custom extractors
@@ -87,15 +87,19 @@ let router = axum::Router::new()
 Responses and invalidations go through the `Cache`, like in the TypeScript
 server:
 
-- A GET request runs `authorize`, then looks up its URL in the cache, then
+- A GET request runs its `Auth<A>` extractor, then looks up its URL in the cache, then
   runs the handler on a miss. A successful `Cached<T>` that set tags or a TTL
   is stored until its TTL (or `.default_ttl(..)`, 14 days by default) runs out
   or one of its tags is invalidated. Responses without tags or a TTL are
   never stored.
-- Handlers that read `Auth<A>` skip the cache: their response may depend on
-  who asks, so it is never stored or served to anyone else (like `authUsed`
-  in the TypeScript server).
-- Every request that passes `authorize` gets the cached response for a URL.
+- Reading the value of `Auth<A>` (through `Deref` or `into_inner()`) is
+  tracked at runtime, like `authUsed` in the TypeScript server: a response
+  whose handler read it may depend on who asks, so it is never stored. A
+  handler that takes `_: Auth<Session>` only for the check stays cacheable.
+- Every request `Auth<A>` accepts gets the cached response for a URL. A
+  handler that reads the value only on some requests may be cached on one
+  where it didn't, so read it unconditionally when the response depends on
+  it.
 - A successful `Invalidates<T>` deletes the entries carrying its tags before
   the response goes out, then sends the tags to the invalidation streams. A
   response computed while its tags were invalidated isn't stored.

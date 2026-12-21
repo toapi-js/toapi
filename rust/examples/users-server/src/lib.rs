@@ -3,7 +3,6 @@
 
 use std::{
     collections::BTreeMap,
-    convert::Infallible,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -20,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use toapi_cache::InMemoryCache;
 use toapi_server::{
-    Api, Auth, Cached, Generators, HttpError, Invalidates, OperationDoc, OperationInput, get,
-    public,
+    Api, Auth, Cached, Generators, HttpError, Invalidates, OperationDoc, OperationInput, Public,
+    get,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -61,7 +60,8 @@ pub struct AppState {
     next_id: Arc<AtomicU64>,
 }
 
-/// The signed in user, from `Authorization: Bearer <name>`.
+/// The signed in user, from `Authorization: Bearer <name>`. As the `Auth` of
+/// the mutations, it rejects requests without one (and documents the `401`).
 #[derive(Debug, Clone)]
 pub struct Session {
     pub name: String,
@@ -91,6 +91,7 @@ impl OperationInput for Session {
 }
 
 async fn list_users(
+    _: Auth<Public>,
     State(state): State<AppState>,
     Query(query): Query<ListUsersQuery>,
 ) -> Cached<Vec<User>> {
@@ -100,6 +101,7 @@ async fn list_users(
 }
 
 async fn get_user(
+    _: Auth<Public>,
     State(state): State<AppState>,
     Path(UserPath { id }): Path<UserPath>,
 ) -> Result<Cached<User>, HttpError> {
@@ -108,14 +110,8 @@ async fn get_user(
     Ok(Cached::new(user).tags([format!("user:{id}")]))
 }
 
-/// The `authorize` of the mutations: the `Session` extractor rejects requests
-/// without one (and documents the `401`).
-async fn signed_in(session: Session) -> Result<Session, Infallible> {
-    Ok(session)
-}
-
 async fn create_user(
-    Auth(_session): Auth<Session>,
+    _: Auth<Session>,
     State(state): State<AppState>,
     Json(new_user): Json<NewUser>,
 ) -> Invalidates<User> {
@@ -130,6 +126,7 @@ async fn create_user(
 }
 
 async fn update_user(
+    _: Auth<Session>,
     State(state): State<AppState>,
     Path(UserPath { id }): Path<UserPath>,
     Json(new_user): Json<NewUser>,
@@ -142,6 +139,7 @@ async fn update_user(
 }
 
 async fn delete_user(
+    _: Auth<Session>,
     State(state): State<AppState>,
     Path(UserPath { id }): Path<UserPath>,
 ) -> Result<Invalidates<()>, HttpError> {
@@ -157,14 +155,9 @@ async fn delete_user(
 pub fn api() -> Api<AppState> {
     Api::new("Users", "1.0.0")
         .cache(Arc::new(InMemoryCache::new()))
-        .route(
-            "/users",
-            get(public, list_users).post(signed_in, create_user),
-        )
+        .route("/users", get(list_users).post(create_user))
         .route(
             "/users/{id}",
-            get(public, get_user)
-                .put(signed_in, update_user)
-                .delete(signed_in, delete_user),
+            get(get_user).put(update_user).delete(delete_user),
         )
 }

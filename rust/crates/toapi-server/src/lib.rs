@@ -3,19 +3,20 @@
 //! ```ignore
 //! let api = Api::new("Users", "1.0.0")
 //!     .cache(Arc::new(toapi_cache::InMemoryCache::new()))
-//!     .route("/users", get(public, list_users).post(signed_in, create_user))
-//!     .route("/users/{id}", get(public, get_user).put(signed_in, update_user));
+//!     .route("/users", get(list_users).post(create_user))
+//!     .route("/users/{id}", get(get_user).put(update_user));
 //!
 //! let openapi = api.openapi();                  // serde_json::Value, OpenAPI 3.1
 //! let router = api.into_router().with_state(state);
 //! ```
 //!
-//! - Every route method takes an [`Authorize`] first, like the `authorize`
-//!   of a TypeScript handler ([`public`] for open routes). Handlers read its
-//!   result with the [`Auth`] extractor.
+//! - Every handler takes [`Auth<A>`] as its first argument, like the
+//!   `authorize` of a TypeScript handler (`Auth<Public>` for open routes).
+//!   `A` is an extractor that runs before the cache; reading its value marks
+//!   the response as depending on who asks, so it isn't cached.
 //! - GET handlers return [`Cached<T>`]: the response is tagged so clients can
 //!   cache it and know when to refetch it. With tags or a TTL it's also
-//!   stored in the server's [`Cache`] under its URL, after `authorize` and
+//!   stored in the server's [`Cache`] under its URL, after `Auth<A>` and
 //!   before the handler.
 //! - POST/PUT/PATCH/DELETE handlers return [`Invalidates<T>`]: the tags are
 //!   published to every connected client over the invalidation stream.
@@ -36,7 +37,7 @@ mod response;
 mod route;
 
 pub use api::{Api, MethodRoutes, delete, get, patch, post, put};
-pub use auth::{Auth, Authorize, public};
+pub use auth::{Auth, Public};
 pub use cache::{PubSub, RequestCache};
 pub use error::HttpError;
 pub use handler::{DocumentedHandler, HandlerOutput, MutationKind, QueryKind};

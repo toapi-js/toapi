@@ -1,7 +1,6 @@
 //! The server-side response cache, driven through the router.
 
 use std::{
-    convert::Infallible,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -12,11 +11,12 @@ use std::{
 use axum::{
     Router,
     body::Body,
-    extract::State,
-    http::{HeaderMap, Request, StatusCode},
+    extract::{FromRequestParts, Query, State},
+    http::{HeaderMap, Request, StatusCode, request::Parts},
 };
+use serde::Deserialize;
 use toapi_cache::InMemoryCache;
-use toapi_server::{Api, Auth, Cached, HttpError, Invalidates, get, public};
+use toapi_server::{Api, Auth, Cached, HttpError, Invalidates, OperationInput, Public, get};
 use tower::ServiceExt;
 
 #[derive(Clone, Default)]
@@ -32,62 +32,91 @@ impl Calls {
     }
 }
 
-/// The `x-user` header, required by `signed_in`.
+/// The `x-user` header: requests without one are rejected.
 #[derive(Clone)]
 struct User(String);
 
-async fn signed_in(headers: HeaderMap) -> Result<User, HttpError> {
-    headers
-        .get("x-user")
-        .and_then(|v| v.to_str().ok())
-        .map(|name| User(name.to_string()))
-        .ok_or_else(HttpError::unauthorized)
+impl<S: Send + Sync> FromRequestParts<S> for User {
+    type Rejection = HttpError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        parts
+            .headers
+            .get("x-user")
+            .and_then(|v| v.to_str().ok())
+            .map(|name| User(name.to_string()))
+            .ok_or_else(HttpError::unauthorized)
+    }
 }
 
-async fn admin() -> Result<u32, Infallible> {
-    Ok(1)
-}
+impl OperationInput for User {}
 
-async fn tagged(State(calls): State<Calls>) -> Cached<usize> {
+async fn tagged(_: Auth<Public>, State(calls): State<Calls>) -> Cached<usize> {
     Cached::new(calls.next()).tags(["counter"])
 }
 
-async fn untagged(State(calls): State<Calls>) -> Cached<usize> {
+async fn untagged(_: Auth<Public>, State(calls): State<Calls>) -> Cached<usize> {
     Cached::new(calls.next())
 }
 
-async fn short_ttl(State(calls): State<Calls>) -> Cached<usize> {
+async fn short_ttl(_: Auth<Public>, State(calls): State<Calls>) -> Cached<usize> {
     Cached::new(calls.next()).ttl(Duration::from_millis(100))
 }
 
-async fn failing(State(calls): State<Calls>) -> Result<Cached<usize>, HttpError> {
+async fn failing(_: Auth<Public>, State(calls): State<Calls>) -> Result<Cached<usize>, HttpError> {
     calls.next();
     Err(HttpError::not_found())
 }
 
-async fn me(Auth(User(name)): Auth<User>) -> Cached<String> {
+async fn private(_: Auth<User>, State(calls): State<Calls>) -> Cached<usize> {
+    Cached::new(calls.next()).tags(["counter"])
+}
+
+async fn me(auth: Auth<User>) -> Cached<String> {
+    let User(name) = auth.into_inner();
     Cached::new(name)
 }
 
-async fn me_tagged(State(calls): State<Calls>, Auth(User(name)): Auth<User>) -> Cached<String> {
+async fn me_tagged(auth: Auth<User>, State(calls): State<Calls>) -> Cached<String> {
     calls.next();
-    Cached::new(name).tags(["me"])
+    Cached::new(auth.0.clone()).tags(["me"])
 }
 
-async fn bump() -> Invalidates<()> {
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Greeting {
+    personal: Option<bool>,
+}
+
+/// Reads `Auth` only on some requests.
+async fn greeting(
+    auth: Auth<User>,
+    State(calls): State<Calls>,
+    Query(query): Query<Greeting>,
+) -> Cached<String> {
+    calls.next();
+    let text = if query.personal.unwrap_or(false) {
+        format!("hello {}", auth.0)
+    } else {
+        "hello".to_string()
+    };
+    Cached::new(text).tags(["greeting"])
+}
+
+async fn bump(_: Auth<Public>) -> Invalidates<()> {
     Invalidates::new(()).tags(["counter"])
 }
 
 fn router(calls: Calls) -> Router {
     Api::new("Test", "1.0.0")
         .cache(Arc::new(InMemoryCache::new()))
-        .route("/tagged", get(public, tagged).post(public, bump))
-        .route("/untagged", get(public, untagged))
-        .route("/ttl", get(public, short_ttl))
-        .route("/failing", get(public, failing))
-        .route("/private", get(signed_in, tagged))
-        .route("/me", get(signed_in, me))
-        .route("/me/tagged", get(signed_in, me_tagged))
+        .route("/tagged", get(tagged).post(bump))
+        .route("/untagged", get(untagged))
+        .route("/ttl", get(short_ttl))
+        .route("/failing", get(failing))
+        .route("/private", get(private))
+        .route("/me", get(me))
+        .route("/me/tagged", get(me_tagged))
+        .route("/greeting", get(greeting))
         .into_router()
         .with_state(calls)
 }
@@ -186,23 +215,23 @@ async fn mutations_invalidate_cached_responses() {
 }
 
 #[tokio::test]
-async fn authorize_runs_before_the_cache() {
+async fn auth_runs_before_the_cache() {
     let calls = Calls::default();
     let router = router(calls.clone());
 
     let reply = send(&router, "GET", "/private", Some("alice")).await;
     assert_eq!(reply.body, "1");
-    // cached now, but a request that fails authorize never sees it
+    // cached now, but a request Auth rejects never sees it
     let rejected = send(&router, "GET", "/private", None).await;
     assert_eq!(rejected.status, StatusCode::UNAUTHORIZED);
-    // any authorized request gets the cached response
+    // any accepted request gets the cached response
     let reply = send(&router, "GET", "/private", Some("bob")).await;
     assert_eq!(reply.body, "1");
     assert_eq!(calls.count(), 1);
 }
 
 #[tokio::test]
-async fn handlers_read_the_authorize_result() {
+async fn handlers_read_the_auth_value() {
     let router = router(Calls::default());
     let reply = send(&router, "GET", "/me", Some("alice")).await;
     assert_eq!(reply.body, "\"alice\"");
@@ -221,19 +250,29 @@ async fn responses_of_handlers_reading_auth_are_never_cached() {
     assert_eq!(bob.headers["x-tapi-tags"], "me");
 }
 
-#[test]
-#[should_panic(expected = "GET /me: the handler extracts Auth<u32>, but its authorize returns")]
-fn auth_must_match_the_authorize_result() {
-    async fn wrong(Auth(n): Auth<u32>) -> Cached<u32> {
-        Cached::new(n)
-    }
-    let _ = Api::<()>::new("Test", "1.0.0").route("/me", get(signed_in, wrong));
-}
-
-#[test]
-fn auth_matching_the_authorize_result_is_accepted() {
-    async fn right(Auth(n): Auth<u32>) -> Cached<u32> {
-        Cached::new(n)
-    }
-    let _ = Api::<()>::new("Test", "1.0.0").route("/admin", get(admin, right));
+#[tokio::test]
+async fn auth_is_tracked_per_request() {
+    let calls = Calls::default();
+    let router = router(calls.clone());
+    // doesn't read Auth: cached, for every accepted user
+    assert_eq!(
+        send(&router, "GET", "/greeting", Some("alice")).await.body,
+        "\"hello\""
+    );
+    assert_eq!(
+        send(&router, "GET", "/greeting", Some("bob")).await.body,
+        "\"hello\""
+    );
+    assert_eq!(calls.count(), 1);
+    // reads Auth: never cached
+    let uri = "/greeting?personal=true";
+    assert_eq!(
+        send(&router, "GET", uri, Some("alice")).await.body,
+        "\"hello alice\""
+    );
+    assert_eq!(
+        send(&router, "GET", uri, Some("bob")).await.body,
+        "\"hello bob\""
+    );
+    assert_eq!(calls.count(), 3);
 }

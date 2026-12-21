@@ -1,142 +1,156 @@
 use std::{
-    any::{TypeId, type_name},
+    any::type_name,
     convert::Infallible,
-    future::Future,
+    ops::{Deref, DerefMut},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use axum::{
     extract::FromRequestParts,
     http::{StatusCode, request::Parts},
-    response::{IntoResponse, Response},
 };
 
 use crate::openapi::{Generators, OperationDoc, OperationInput};
 
-/// Decides whether a request may reach a route's handler, like the
-/// `authorize` of a TypeScript handler. It runs before the response cache is
-/// consulted, so cached responses only go to authorized requests.
+/// The first argument of every handler: decides whether a request may reach
+/// it, like the `authorize` of a TypeScript handler.
 ///
-/// Implemented for async functions whose arguments are extractors that don't
-/// read the body (`FromRequestParts`) and that return `Result<A, E>`:
+/// `A` is an extractor that doesn't read the body (`FromRequestParts`). It
+/// runs before the response cache is consulted, so cached responses only go
+/// to requests it accepts. When it rejects a request, the rejection is the
+/// response. [`Public`] accepts every request.
 ///
 /// ```ignore
-/// async fn signed_in(session: Session) -> Result<User, HttpError> {
-///     session.user().ok_or_else(HttpError::unauthorized)
+/// async fn list_users(_: Auth<Public>, State(state): State<AppState>) -> Cached<Vec<User>> { .. }
+///
+/// async fn create_user(auth: Auth<Session>, Json(body): Json<NewUser>) -> Invalidates<User> {
+///     let session: &Session = &auth; // reads the value: this response depends on who asks
+///     ..
 /// }
 /// ```
 ///
-/// On `Err`, the error is the response. On `Ok`, the handler can read the
-/// value with the [`Auth`] extractor. [`public`] lets every request through.
-pub trait Authorize<Args, S>: Clone + Send + Sync + 'static {
-    type Auth: Clone + Send + Sync + 'static;
-
-    fn authorize<'a>(
-        self,
-        parts: &'a mut Parts,
-        state: &'a S,
-    ) -> impl Future<Output = Result<Self::Auth, Response>> + Send + 'a;
-
-    /// Adds what the extractors contribute to the OpenAPI operation, e.g. a
-    /// `401` response.
-    fn document(op: &mut OperationDoc, generators: &mut Generators);
+/// # Caching
+///
+/// Reading the value, through `Deref` or [`Auth::into_inner`], marks the
+/// response as depending on who asks, so it is never stored in the server
+/// cache, like `authUsed` in the TypeScript server. A GET handler that only
+/// needs the check (`_: Auth<Session>`) can still be cached: every request
+/// `A` accepts then gets the cached response.
+///
+/// A handler that reads the value only on some requests may have its
+/// response cached on a request where it didn't, so read it unconditionally
+/// when the response depends on it.
+pub struct Auth<A> {
+    value: A,
+    used: Arc<AtomicBool>,
 }
 
-macro_rules! impl_authorize {
-    ($($arg:ident),*) => {
-        impl<F, Fut, A, E, S, $($arg,)*> Authorize<($($arg,)*), S> for F
-        where
-            F: FnOnce($($arg),*) -> Fut + Clone + Send + Sync + 'static,
-            Fut: Future<Output = Result<A, E>> + Send,
-            A: Clone + Send + Sync + 'static,
-            E: IntoResponse,
-            S: Send + Sync,
-            $($arg: FromRequestParts<S> + OperationInput + Send,)*
-        {
-            type Auth = A;
+impl<A> Auth<A> {
+    /// The value, marking the response as depending on who asks.
+    pub fn into_inner(self) -> A {
+        self.used.store(true, Ordering::Relaxed);
+        self.value
+    }
+}
 
-            #[allow(non_snake_case, unused_variables)]
-            fn authorize<'a>(
-                self,
-                parts: &'a mut Parts,
-                state: &'a S,
-            ) -> impl Future<Output = Result<A, Response>> + Send + 'a {
-                async move {
-                    $(
-                        let $arg = $arg::from_request_parts(parts, state)
-                            .await
-                            .map_err(IntoResponse::into_response)?;
-                    )*
-                    self($($arg),*).await.map_err(IntoResponse::into_response)
-                }
-            }
+impl<A> Deref for Auth<A> {
+    type Target = A;
 
-            #[allow(unused_variables)]
-            fn document(op: &mut OperationDoc, generators: &mut Generators) {
-                $(<$arg as OperationInput>::document(op, generators);)*
-            }
+    /// Marks the response as depending on who asks.
+    fn deref(&self) -> &A {
+        self.used.store(true, Ordering::Relaxed);
+        &self.value
+    }
+}
+
+impl<A> DerefMut for Auth<A> {
+    fn deref_mut(&mut self) -> &mut A {
+        self.used.store(true, Ordering::Relaxed);
+        &mut self.value
+    }
+}
+
+/// The [`Auth`] of public routes: accepts every request.
+///
+/// ```ignore
+/// async fn list_users(_: Auth<Public>) -> Cached<Vec<User>> { .. }
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Public;
+
+impl<S: Send + Sync> FromRequestParts<S> for Public {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(_: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Public)
+    }
+}
+
+impl OperationInput for Public {}
+
+/// The value `A` extracted before the cache lookup, handed to the handler's
+/// [`Auth<A>`] through the request extensions, and whether the handler read
+/// it.
+pub(crate) struct AuthSlot<A> {
+    value: Arc<Mutex<Option<A>>>,
+    used: Arc<AtomicBool>,
+}
+
+impl<A> Clone for AuthSlot<A> {
+    fn clone(&self) -> Self {
+        AuthSlot {
+            value: self.value.clone(),
+            used: self.used.clone(),
         }
-    };
+    }
 }
 
-impl_authorize!();
-impl_authorize!(A1);
-impl_authorize!(A1, A2);
-impl_authorize!(A1, A2, A3);
-impl_authorize!(A1, A2, A3, A4);
-impl_authorize!(A1, A2, A3, A4, A5);
-impl_authorize!(A1, A2, A3, A4, A5, A6);
-impl_authorize!(A1, A2, A3, A4, A5, A6, A7);
-impl_authorize!(A1, A2, A3, A4, A5, A6, A7, A8);
+impl<A> AuthSlot<A> {
+    pub fn new(value: A) -> Self {
+        AuthSlot {
+            value: Arc::new(Mutex::new(Some(value))),
+            used: Arc::new(AtomicBool::new(false)),
+        }
+    }
 
-/// The [`Authorize`] of public routes: lets every request through.
-///
-/// ```ignore
-/// .route("/users", get(public, list_users))
-/// ```
-pub async fn public() -> Result<(), Infallible> {
-    Ok(())
+    pub fn used(&self) -> bool {
+        self.used.load(Ordering::Relaxed)
+    }
 }
-
-/// What the route's [`Authorize`] returned, as an extractor:
-///
-/// ```ignore
-/// async fn create_user(Auth(user): Auth<User>, Json(body): Json<NewUser>) -> Invalidates<User>
-/// ```
-///
-/// `A` must be what the route's `authorize` returns; `Api::route` checks
-/// that when the route is added.
-pub struct Auth<A>(pub A);
-
-/// The result of the route's [`Authorize`], in the request extensions.
-#[derive(Clone)]
-pub(crate) struct Authorized<A>(pub A);
 
 impl<A, S> FromRequestParts<S> for Auth<A>
 where
-    A: Clone + Send + Sync + 'static,
+    A: Send + 'static,
     S: Send + Sync,
 {
     type Rejection = (StatusCode, String);
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        parts
-            .extensions
-            .get::<Authorized<A>>()
-            .map(|authorized| Auth(authorized.0.clone()))
-            .ok_or_else(|| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!(
-                        "Auth<{}> used in a route whose authorize returns something else",
-                        type_name::<A>()
-                    ),
-                )
+        let slot = parts.extensions.get::<AuthSlot<A>>().cloned();
+        slot.and_then(|slot| {
+            let value = slot.value.lock().unwrap().take()?;
+            Some(Auth {
+                value,
+                used: slot.used,
             })
+        })
+        .ok_or_else(|| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "Auth<{}> must be the first argument of a handler added with toapi_server::get/post/..",
+                    type_name::<A>()
+                ),
+            )
+        })
     }
 }
 
-impl<A: 'static> OperationInput for Auth<A> {
-    fn document(op: &mut OperationDoc, _: &mut Generators) {
-        op.auth = Some((TypeId::of::<A>(), type_name::<A>()));
+impl<A: OperationInput> OperationInput for Auth<A> {
+    fn document(op: &mut OperationDoc, generators: &mut Generators) {
+        A::document(op, generators);
     }
 }
