@@ -120,11 +120,13 @@ pub(crate) async fn tag_middleware(
 pub(crate) async fn invalidation_stream(config: Arc<StreamConfig>, req: Request) -> Response {
     let (parts, _) = req.into_parts();
     let id = uuid::Uuid::new_v4().to_string();
+    // subscribe before the filter's async work, so invalidations published
+    // meanwhile are buffered instead of missed
+    let mut subscription = config.cache.subscribe();
     let filter = match &config.filter {
         Some(factory) => Some(factory(parts).await),
         None => None,
     };
-    let mut subscription = config.cache.subscribe();
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(16);
 
     let origin = id.clone();
