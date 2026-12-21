@@ -1,0 +1,49 @@
+name: Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, closed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Runs share one state cache; serialize them so none overwrites another's state.
+concurrency:
+  group: orchestra-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    # Skip drafts and fork PRs (forks get no secrets, and the agent runs the PR's code).
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (!github.event.pull_request.draft || github.event.action == 'closed')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        if: ${{ github.event.action != 'closed' }}
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/review-state
+          key: review-state-${{ github.run_id }}
+          restore-keys: review-state-
+      - name: Review, or memorize and archive when the PR closed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REVIEW_MODEL: anthropic/claude-opus-5-5
+          ORCHESTRA_REVIEW_STATE_DIR: ${{ runner.temp }}/review-state
+        run: npx --yes orchestra-review@0.1
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ${{ runner.temp }}/review-state
+          key: review-state-${{ github.run_id }}
