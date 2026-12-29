@@ -242,6 +242,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fails_closed_when_an_invalidation_fails() {
+        let cache = InMemoryCache::new();
+        let t = token(cache.get("k").await);
+        cache
+            .set("k".into(), entry(&["t"]), Duration::from_secs(60), t)
+            .await;
+        // the database goes away, so the invalidation can't delete the entry
+        cache.0.close().await;
+        cache.invalidate(vec!["t".into()], None).await;
+        assert!(matches!(cache.get("k").await, Lookup::Miss(_)));
+    }
+
+    #[tokio::test]
     async fn filesystem_cache_survives_restarts() {
         let path =
             std::env::temp_dir().join(format!("toapi-cache-restart-{}.db", std::process::id()));
