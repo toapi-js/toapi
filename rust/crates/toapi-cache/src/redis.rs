@@ -81,6 +81,9 @@ struct Inner {
     invalidate: Script,
     prune: Script,
     pruned: Mutex<Option<Pruned>>,
+    /// Tags whose invalidation failed. Until they're invalidated, the
+    /// cache serves and stores nothing.
+    pending: Mutex<Vec<String>>,
     sender: broadcast::Sender<Invalidation>,
     listening: Mutex<bool>,
 }
@@ -105,6 +108,7 @@ impl RedisCache {
             invalidate: Script::new(INVALIDATE),
             prune: Script::new(PRUNE),
             pruned: Mutex::new(None),
+            pending: Mutex::new(Vec::new()),
             sender: broadcast::channel(1024).0,
             listening: Mutex::new(false),
         })))
@@ -117,6 +121,23 @@ impl Inner {
             .get_or_try_init(|| ConnectionManager::new(self.client.clone()))
             .await
             .cloned()
+    }
+
+    /// Retries failed invalidations. False while some are still failing, so
+    /// the cache fails closed instead of serving entries it was told to drop.
+    async fn flush_pending(&self) -> bool {
+        let tags = std::mem::take(&mut *self.pending.lock().unwrap());
+        if tags.is_empty() {
+            return true;
+        }
+        match self.try_invalidate(&tags, &None).await {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("toapi-cache: invalidation still failing: {error}");
+                self.pending.lock().unwrap().extend(tags);
+                false
+            }
+        }
     }
 
     fn entry_key(&self, key: &str) -> String {
@@ -277,6 +298,9 @@ impl Inner {
 impl Cache for RedisCache {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Lookup> {
         Box::pin(async move {
+            if !self.0.flush_pending().await {
+                return Lookup::Miss(0);
+            }
             match self.0.try_get(key).await {
                 Ok(lookup) => lookup,
                 Err(error) => {
@@ -290,6 +314,9 @@ impl Cache for RedisCache {
 
     fn set(&self, key: String, entry: CacheEntry, ttl: Duration, token: u64) -> BoxFuture<'_, ()> {
         Box::pin(async move {
+            if !self.0.flush_pending().await {
+                return;
+            }
             if let Err(error) = self.0.try_set(key, entry, ttl, token).await {
                 eprintln!("toapi-cache: store failed: {error}");
             }
@@ -300,7 +327,9 @@ impl Cache for RedisCache {
     fn invalidate(&self, tags: Vec<String>, origin: Option<String>) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if let Err(error) = self.0.try_invalidate(&tags, &origin).await {
-                eprintln!("toapi-cache: invalidation failed: {error}");
+                // fail closed: nothing is served or stored until it succeeds
+                eprintln!("toapi-cache: invalidation failed, will retry: {error}");
+                self.0.pending.lock().unwrap().extend(tags.iter().cloned());
                 // keep this process's streams working without Redis
                 let _ = self.0.sender.send(Invalidation { tags, origin });
             }
