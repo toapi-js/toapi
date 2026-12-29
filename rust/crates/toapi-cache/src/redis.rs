@@ -92,7 +92,7 @@ struct Inner {
     pruned: Mutex<Option<Pruned>>,
     /// Tags whose invalidation failed. Until they're invalidated, the
     /// cache serves and stores nothing.
-    pending: Mutex<Vec<String>>,
+    pending: tokio::sync::Mutex<Vec<String>>,
     /// Replaced (closing every stream) whenever invalidations may have been
     /// missed: see `discontinuity`.
     sender: Mutex<broadcast::Sender<Invalidation>>,
@@ -119,7 +119,7 @@ impl RedisCache {
             invalidate: Script::new(INVALIDATE),
             prune: Script::new(PRUNE),
             pruned: Mutex::new(None),
-            pending: Mutex::new(Vec::new()),
+            pending: tokio::sync::Mutex::new(Vec::new()),
             sender: Mutex::new(broadcast::channel(CAPACITY).0),
             listening: Mutex::new(false),
         })))
@@ -137,15 +137,18 @@ impl Inner {
     /// Retries failed invalidations. False while some are still failing, so
     /// the cache fails closed instead of serving entries it was told to drop.
     async fn flush_pending(&self) -> bool {
-        let tags = std::mem::take(&mut *self.pending.lock().unwrap());
-        if tags.is_empty() {
+        // other callers wait here for the retry, then see its result
+        let mut pending = self.pending.lock().await;
+        if pending.is_empty() {
             return true;
         }
-        match self.try_invalidate(&tags, &None).await {
-            Ok(()) => true,
+        match self.try_invalidate(&pending, &None).await {
+            Ok(()) => {
+                pending.clear();
+                true
+            }
             Err(error) => {
                 eprintln!("toapi-cache: invalidation still failing: {error}");
-                self.pending.lock().unwrap().extend(tags);
                 false
             }
         }
@@ -358,7 +361,7 @@ impl Cache for RedisCache {
             if let Err(error) = self.0.try_invalidate(&tags, &origin).await {
                 // fail closed: nothing is served or stored until it succeeds
                 eprintln!("toapi-cache: invalidation failed, will retry: {error}");
-                self.0.pending.lock().unwrap().extend(tags.iter().cloned());
+                self.0.pending.lock().await.extend(tags.iter().cloned());
                 // keep this process's streams working without Redis
                 self.0.send(Invalidation { tags, origin });
             }
