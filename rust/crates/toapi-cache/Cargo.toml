@@ -6,12 +6,18 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# `RedisCache`, for several server processes
+redis = ["dep:redis", "dep:futures"]
+
 [dependencies]
 toapi-core.workspace = true
 serde_json.workspace = true
+redis = { version = "1", optional = true, default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
+futures = { workspace = true, optional = true }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", default-features = false, features = ["sync"] }
+tokio = { version = "1", default-features = false, features = ["sync", "rt", "time"] }
 
 [dev-dependencies]
 bytes.workspace = true
-tokio = { version = "1", features = ["macros", "rt", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "time", "process"] }
