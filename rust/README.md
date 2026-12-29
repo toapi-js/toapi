@@ -24,7 +24,7 @@ same as in the TypeScript packages.
 |---|---|
 | `toapi-core` | Wire constants, the route naming scheme and the server `Cache` trait, shared by everything else |
 | `toapi-server` | `Api` builder on axum, `Cached`/`Invalidates` responses, invalidation stream, OpenAPI |
-| `toapi-cache` | Server `Cache` implementations: `InMemoryCache`, `FilesystemCache` (both SQLite via sqlx) |
+| `toapi-cache` | Server `Cache` implementations: `InMemoryCache`, `FilesystemCache` (both SQLite via sqlx), `RedisCache` (`redis` feature) |
 | `toapi-codegen` | OpenAPI → path tree, call builders and request types; used by `generate!` and build scripts |
 | `toapi-client` | `Client` with tag cache, `watch()` streams and the invalidation stream listener; re-exports `generate!` |
 | `toapi-macros` | `generate!`: runs `toapi-codegen` at compile time |

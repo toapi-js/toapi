@@ -10,9 +10,15 @@
 //! Api::new("Users", "1.0.0").cache(Arc::new(FilesystemCache::new("cache.db")))
 //! ```
 //!
-//! There is no Redis cache yet; implement [`toapi_core::Cache`] for one.
+//! With the `redis` feature, `RedisCache` shares entries and invalidations
+//! between several server processes.
 
+#[cfg(feature = "redis")]
+mod redis;
 mod sqlite;
+
+#[cfg(feature = "redis")]
+pub use redis::RedisCache;
 
 use std::{path::Path, str::FromStr, time::Duration};
 
