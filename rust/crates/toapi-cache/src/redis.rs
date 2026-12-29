@@ -92,7 +92,7 @@ struct Inner {
     pruned: Mutex<Option<Pruned>>,
     /// Tags whose invalidation failed. Until they're invalidated, the
     /// cache serves and stores nothing.
-    pending: tokio::sync::Mutex<Vec<String>>,
+    pending: tokio::sync::Mutex<Vec<Invalidation>>,
     /// Replaced (closing every stream) whenever invalidations may have been
     /// missed: see `discontinuity`.
     sender: Mutex<broadcast::Sender<Invalidation>>,
@@ -142,16 +142,18 @@ impl Inner {
         if pending.is_empty() {
             return true;
         }
-        match self.try_invalidate(&pending, &None).await {
-            Ok(()) => {
-                pending.clear();
-                true
-            }
-            Err(error) => {
+        // each keeps the origin it was made with
+        while let Some(invalidation) = pending.first() {
+            if let Err(error) = self
+                .try_invalidate(&invalidation.tags, &invalidation.origin)
+                .await
+            {
                 eprintln!("toapi-cache: invalidation still failing: {error}");
-                false
+                return false;
             }
+            pending.remove(0);
         }
+        true
     }
 
     /// Closes the invalidation streams, whose clients then reconnect and
@@ -361,7 +363,10 @@ impl Cache for RedisCache {
             if let Err(error) = self.0.try_invalidate(&tags, &origin).await {
                 // fail closed: nothing is served or stored until it succeeds
                 eprintln!("toapi-cache: invalidation failed, will retry: {error}");
-                self.0.pending.lock().await.extend(tags.iter().cloned());
+                self.0.pending.lock().await.push(Invalidation {
+                    tags: tags.clone(),
+                    origin: origin.clone(),
+                });
                 // keep this process's streams working without Redis
                 self.0.send(Invalidation { tags, origin });
             }
