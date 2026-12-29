@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 use toapi_core::{BoxFuture, Cache, CacheEntry, Invalidation, Lookup};
 use tokio::sync::{OnceCell, broadcast};
 
+const CAPACITY: usize = 1024;
+
 const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 
 const SET: &str = r#"
@@ -30,6 +32,13 @@ for _, tag in ipairs(tags) do
   if g and tonumber(g) > token then return 0 end
 end
 local ttl = tonumber(ARGV[3])
+-- drop the key from the tag sets of the entry being replaced
+local old = redis.call('HGET', KEYS[1], 'tags')
+if old then
+  for _, tag in ipairs(cjson.decode(old)) do
+    redis.call('SREM', prefix .. 'tag:' .. tag, ARGV[7])
+  end
+end
 redis.call('DEL', KEYS[1])
 redis.call('HSET', KEYS[1], 'body', ARGV[4], 'tags', ARGV[5], 'expires_at', ARGV[6])
 redis.call('PEXPIRE', KEYS[1], ttl)
@@ -84,7 +93,9 @@ struct Inner {
     /// Tags whose invalidation failed. Until they're invalidated, the
     /// cache serves and stores nothing.
     pending: Mutex<Vec<String>>,
-    sender: broadcast::Sender<Invalidation>,
+    /// Replaced (closing every stream) whenever invalidations may have been
+    /// missed: see `discontinuity`.
+    sender: Mutex<broadcast::Sender<Invalidation>>,
     listening: Mutex<bool>,
 }
 
@@ -109,7 +120,7 @@ impl RedisCache {
             prune: Script::new(PRUNE),
             pruned: Mutex::new(None),
             pending: Mutex::new(Vec::new()),
-            sender: broadcast::channel(1024).0,
+            sender: Mutex::new(broadcast::channel(CAPACITY).0),
             listening: Mutex::new(false),
         })))
     }
@@ -138,6 +149,19 @@ impl Inner {
                 false
             }
         }
+    }
+
+    /// Closes the invalidation streams, whose clients then reconnect and
+    /// drop their caches. Redis Pub/Sub doesn't replay, so this is how
+    /// invalidations missed before the subscription was active or while it
+    /// was down are made up for.
+    fn discontinuity(&self) {
+        *self.sender.lock().unwrap() = broadcast::channel(CAPACITY).0;
+    }
+
+    fn send(&self, invalidation: Invalidation) {
+        // no receivers is fine: nobody is listening
+        let _ = self.sender.lock().unwrap().send(invalidation);
     }
 
     fn entry_key(&self, key: &str) -> String {
@@ -249,6 +273,11 @@ impl Inner {
             let result: redis::RedisResult<()> = async {
                 let mut pubsub = client.get_async_pubsub().await?;
                 pubsub.subscribe(&channel).await?;
+                // active now: streams opened earlier, or before the last
+                // connection was lost, may have missed invalidations
+                if let Some(inner) = this.upgrade() {
+                    inner.discontinuity();
+                }
                 let mut messages = pubsub.on_message();
                 loop {
                     let message =
@@ -279,7 +308,7 @@ impl Inner {
                             })
                             .unwrap_or_default();
                         let origin = value["origin"].as_str().map(String::from);
-                        let _ = inner.sender.send(Invalidation { tags, origin });
+                        inner.send(Invalidation { tags, origin });
                     }
                 }
             }
@@ -331,14 +360,14 @@ impl Cache for RedisCache {
                 eprintln!("toapi-cache: invalidation failed, will retry: {error}");
                 self.0.pending.lock().unwrap().extend(tags.iter().cloned());
                 // keep this process's streams working without Redis
-                let _ = self.0.sender.send(Invalidation { tags, origin });
+                self.0.send(Invalidation { tags, origin });
             }
             self.0.prune().await;
         })
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Invalidation> {
-        let receiver = self.0.sender.subscribe();
+        let receiver = self.0.sender.lock().unwrap().subscribe();
         let mut listening = self.0.listening.lock().unwrap();
         if !*listening {
             *listening = true;
