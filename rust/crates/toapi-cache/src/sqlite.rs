@@ -74,7 +74,8 @@ pub(crate) struct SqliteCache {
     pruned: Mutex<Option<Pruned>>,
     /// Tags whose invalidation failed (the database was locked or gone).
     /// Until they're invalidated, the cache serves and stores nothing.
-    pending: Mutex<Vec<String>>,
+    /// Held while they are retried, so no lookup slips past the retry.
+    pending: tokio::sync::Mutex<Vec<String>>,
     prune_interval: Mutex<Duration>,
     /// Counts stores, to drop expired entries every now and then.
     stores: AtomicU64,
@@ -102,7 +103,7 @@ impl SqliteCache {
             max_connections,
             pool: OnceCell::new(),
             pruned: Mutex::new(None),
-            pending: Mutex::new(Vec::new()),
+            pending: tokio::sync::Mutex::new(Vec::new()),
             prune_interval: Mutex::new(PRUNE_INTERVAL),
             stores: AtomicU64::new(0),
             sender: broadcast::channel(capacity).0,
@@ -115,8 +116,11 @@ impl SqliteCache {
     }
 
     #[cfg(test)]
-    pub(crate) async fn close(&self) {
-        self.pool().await.unwrap().close().await;
+    pub(crate) async fn execute(&self, sql: &str) {
+        sqlx::raw_sql(sql)
+            .execute(self.pool().await.unwrap())
+            .await
+            .unwrap();
     }
 
     #[cfg(test)]
@@ -157,15 +161,18 @@ impl SqliteCache {
     /// Retries failed invalidations. False while some are still failing, so
     /// the cache fails closed instead of serving entries it was told to drop.
     async fn flush_pending(&self) -> bool {
-        let tags = std::mem::take(&mut *self.pending.lock().unwrap());
-        if tags.is_empty() {
+        // other callers wait here for the retry, then see its result
+        let mut pending = self.pending.lock().await;
+        if pending.is_empty() {
             return true;
         }
-        match self.try_invalidate(&tags).await {
-            Ok(()) => true,
+        match self.try_invalidate(&pending).await {
+            Ok(()) => {
+                pending.clear();
+                true
+            }
             Err(error) => {
                 eprintln!("toapi-cache: invalidation still failing: {error}");
-                self.pending.lock().unwrap().extend(tags);
                 false
             }
         }
@@ -297,7 +304,7 @@ impl SqliteCache {
         if let Err(error) = self.try_invalidate(&tags).await {
             // fail closed: nothing is served or stored until it succeeds
             eprintln!("toapi-cache: invalidation failed, will retry: {error}");
-            self.pending.lock().unwrap().extend(tags.iter().cloned());
+            self.pending.lock().await.extend(tags.iter().cloned());
         }
         // no receivers is fine: nobody is listening
         let _ = self.sender.send(Invalidation { tags, origin });

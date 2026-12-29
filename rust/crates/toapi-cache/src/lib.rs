@@ -248,10 +248,32 @@ mod tests {
         cache
             .set("k".into(), entry(&["t"]), Duration::from_secs(60), t)
             .await;
-        // the database goes away, so the invalidation can't delete the entry
-        cache.0.close().await;
+        assert!(matches!(cache.get("k").await, Lookup::Hit(_)));
+
+        // writing invalidations fails, while reads would still work
+        cache
+            .0
+            .execute("ALTER TABLE cache_invalidated RENAME TO moved")
+            .await;
         cache.invalidate(vec!["t".into()], None).await;
+        // the stale entry isn't served, nor are new ones stored
         assert!(matches!(cache.get("k").await, Lookup::Miss(_)));
+        cache
+            .set("k2".into(), entry(&[]), Duration::from_secs(60), 0)
+            .await;
+
+        // once the database works again, the invalidation goes through first
+        cache
+            .0
+            .execute("ALTER TABLE moved RENAME TO cache_invalidated")
+            .await;
+        let t = token(cache.get("k").await);
+        assert!(t > 0);
+        cache
+            .set("k".into(), entry(&["t"]), Duration::from_secs(60), t)
+            .await;
+        assert!(matches!(cache.get("k").await, Lookup::Hit(_)));
+        assert!(matches!(cache.get("k2").await, Lookup::Miss(_)));
     }
 
     #[tokio::test]
