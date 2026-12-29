@@ -69,8 +69,11 @@ async fn redis_cache() {
     let other = RedisCache::new(&url).unwrap();
     // the first stream is closed once the subscription is active (see the
     // test below); a stream opened after that gets the invalidations
-    other.subscribe();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut early = other.subscribe();
+    tokio::time::timeout(Duration::from_secs(5), early.recv())
+        .await
+        .expect("closed once Redis subscribed")
+        .unwrap_err();
     let mut subscription = other.subscribe();
 
     let t = token(cache.get("GET /users").await);
