@@ -1,59 +1,57 @@
 //! Server-side response caches for Toapi: implementations of
 //! [`toapi_core::Cache`] to pass to `Api::cache`.
 //!
+//! Like the TypeScript `@toapi/cache`, [`InMemoryCache`] and
+//! [`FilesystemCache`] are SQLite databases (through `sqlx`): one in memory,
+//! one in a file that survives restarts.
+//!
 //! ```ignore
 //! Api::new("Users", "1.0.0").cache(Arc::new(InMemoryCache::new()))
+//! Api::new("Users", "1.0.0").cache(Arc::new(FilesystemCache::new("cache.db")))
 //! ```
+//!
+//! There is no Redis cache yet; implement [`toapi_core::Cache`] for one.
 
-use std::{
-    collections::HashSet,
-    future::ready,
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering, fence},
-    },
-    time::{Duration, Instant},
-};
+mod sqlite;
 
-use dashmap::DashMap;
+use std::{path::Path, str::FromStr, time::Duration};
+
+use sqlite::SqliteCache;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous};
 use toapi_core::{BoxFuture, Cache, CacheEntry, Invalidation, Lookup};
 use tokio::sync::broadcast;
 
-/// How often tags invalidated long ago are forgotten. A response whose
-/// lookup is older than the previous pruning isn't stored (see `set`), so
-/// handlers can take up to this long and still have their responses cached.
-const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+macro_rules! delegate_cache {
+    ($name:ident) => {
+        impl Cache for $name {
+            fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Lookup> {
+                Box::pin(self.0.get(key))
+            }
 
-struct Stored {
-    entry: CacheEntry,
-    expires: Instant,
+            fn set(
+                &self,
+                key: String,
+                entry: CacheEntry,
+                ttl: Duration,
+                token: u64,
+            ) -> BoxFuture<'_, ()> {
+                Box::pin(self.0.set(key, entry, ttl, token))
+            }
+
+            fn invalidate(&self, tags: Vec<String>, origin: Option<String>) -> BoxFuture<'_, ()> {
+                Box::pin(self.0.invalidate(tags, origin))
+            }
+
+            fn subscribe(&self) -> broadcast::Receiver<Invalidation> {
+                self.0.subscribe()
+            }
+        }
+    };
 }
 
-/// When `invalidated_at` was last pruned.
-struct Pruned {
-    at: Instant,
-    /// The generation at that time: the next pruning forgets the tags
-    /// invalidated at or before it.
-    generation: u64,
-}
-
-/// A [`Cache`] that keeps responses in memory, for a single server process.
-pub struct InMemoryCache {
-    entries: DashMap<String, Stored>,
-    /// The generation at which each tag was last invalidated, since the
-    /// previous pruning.
-    invalidated_at: DashMap<String, u64>,
-    /// Incremented by every invalidation; lookups return it as their token.
-    generation: AtomicU64,
-    /// Tags invalidated at or before this generation were forgotten, so
-    /// responses to lookups older than it can't be checked and aren't stored.
-    forgotten_up_to: AtomicU64,
-    pruned: Mutex<Pruned>,
-    prune_interval: Duration,
-    /// Counts stores, to drop expired entries every now and then.
-    stores: AtomicU64,
-    sender: broadcast::Sender<Invalidation>,
-}
+/// A [`Cache`] in an in-memory SQLite database, for a single server process.
+/// Nothing survives a restart.
+pub struct InMemoryCache(SqliteCache);
 
 impl InMemoryCache {
     pub fn new() -> Self {
@@ -63,50 +61,10 @@ impl InMemoryCache {
     /// `capacity` is how many invalidations a slow stream may fall behind
     /// before it is closed (the client then reconnects and drops its cache).
     pub fn with_capacity(capacity: usize) -> Self {
-        InMemoryCache {
-            entries: DashMap::new(),
-            invalidated_at: DashMap::new(),
-            generation: AtomicU64::new(0),
-            forgotten_up_to: AtomicU64::new(0),
-            pruned: Mutex::new(Pruned {
-                at: Instant::now(),
-                generation: 0,
-            }),
-            prune_interval: PRUNE_INTERVAL,
-            stores: AtomicU64::new(0),
-            sender: broadcast::channel(capacity).0,
-        }
-    }
-
-    /// Whether a response to the lookup that returned `token` may be stale:
-    /// one of `tags` was invalidated since, or it's too old to tell.
-    fn is_stale(&self, tags: &[String], token: u64) -> bool {
-        token < self.forgotten_up_to.load(Ordering::SeqCst)
-            || tags.iter().any(|tag| {
-                self.invalidated_at
-                    .get(tag)
-                    .is_some_and(|generation| *generation > token)
-            })
-    }
-
-    /// Forgets the tags invalidated before the previous pruning, so
-    /// `invalidated_at` doesn't grow with every tag ever invalidated.
-    fn prune(&self) {
-        let Ok(mut pruned) = self.pruned.try_lock() else {
-            return;
-        };
-        if pruned.at.elapsed() < self.prune_interval {
-            return;
-        }
-        let cutoff = pruned.generation;
-        // first, so a concurrent `set` doesn't miss a tag being forgotten
-        self.forgotten_up_to.fetch_max(cutoff, Ordering::SeqCst);
-        self.invalidated_at
-            .retain(|_, generation| *generation > cutoff);
-        *pruned = Pruned {
-            at: Instant::now(),
-            generation: self.generation.load(Ordering::SeqCst),
-        };
+        let options =
+            SqliteConnectOptions::from_str("sqlite::memory:").expect("valid in-memory SQLite URL");
+        // every connection to `:memory:` is a database of its own
+        InMemoryCache(SqliteCache::new(options, 1, capacity))
     }
 }
 
@@ -116,86 +74,37 @@ impl Default for InMemoryCache {
     }
 }
 
-impl Cache for InMemoryCache {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Lookup> {
-        // read the generation first: an invalidation after this point must
-        // keep the response of this lookup from being stored
-        let token = self.generation.load(Ordering::SeqCst);
-        let now = Instant::now();
-        // the read reference must be dropped before removing from the same
-        // shard, or `remove_if` deadlocks on it
-        let hit = self
-            .entries
-            .get(key)
-            .map(|stored| (stored.expires > now).then(|| stored.entry.clone()));
-        let lookup = match hit {
-            Some(Some(entry)) => Lookup::Hit(entry),
-            Some(None) => {
-                self.entries
-                    .remove_if(key, |_, stored| stored.expires <= now);
-                Lookup::Miss(token)
-            }
-            None => Lookup::Miss(token),
-        };
-        Box::pin(ready(lookup))
+delegate_cache!(InMemoryCache);
+
+/// A [`Cache`] in a SQLite database file, created if missing. Entries
+/// survive restarts, and processes sharing the file share their entries.
+/// Invalidations are only streamed to the clients of the process that made
+/// them.
+pub struct FilesystemCache(SqliteCache);
+
+impl FilesystemCache {
+    pub fn new(path: impl AsRef<Path>) -> Self {
+        Self::with_capacity(path, 1024)
     }
 
-    fn set(&self, key: String, entry: CacheEntry, ttl: Duration, token: u64) -> BoxFuture<'_, ()> {
-        self.prune();
-        if !self.is_stale(&entry.tags, token) {
-            let tags = entry.tags.clone();
-            self.entries.insert(
-                key.clone(),
-                Stored {
-                    entry,
-                    expires: Instant::now() + ttl,
-                },
-            );
-            // An invalidation may have run entirely between the check above
-            // and the insert, missing the entry. It records its tags before
-            // deleting entries, and this inserts before checking again, so
-            // one of the two sees the other.
-            fence(Ordering::SeqCst);
-            if self.is_stale(&tags, token) {
-                self.entries.remove_if(&key, |_, stored| {
-                    stored.entry.tags.iter().any(|tag| tags.contains(tag))
-                });
-            }
-        }
-        if self.stores.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
-            let now = Instant::now();
-            self.entries.retain(|_, stored| stored.expires > now);
-        }
-        Box::pin(ready(()))
-    }
-
-    fn invalidate(&self, tags: Vec<String>, origin: Option<String>) -> BoxFuture<'_, ()> {
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        for tag in &tags {
-            self.invalidated_at.insert(tag.clone(), generation);
-        }
-        fence(Ordering::SeqCst);
-        let invalidated: HashSet<&String> = tags.iter().collect();
-        self.entries.retain(|_, stored| {
-            !stored
-                .entry
-                .tags
-                .iter()
-                .any(|tag| invalidated.contains(tag))
-        });
-        // no receivers is fine: nobody is listening
-        let _ = self.sender.send(Invalidation { tags, origin });
-        self.prune();
-        Box::pin(ready(()))
-    }
-
-    fn subscribe(&self) -> broadcast::Receiver<Invalidation> {
-        self.sender.subscribe()
+    /// See [`InMemoryCache::with_capacity`].
+    pub fn with_capacity(path: impl AsRef<Path>, capacity: usize) -> Self {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .busy_timeout(Duration::from_secs(5));
+        FilesystemCache(SqliteCache::new(options, 4, capacity))
     }
 }
 
+delegate_cache!(FilesystemCache);
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use bytes::Bytes;
 
     use super::*;
@@ -215,109 +124,142 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn stores_and_invalidates() {
-        let cache = InMemoryCache::new();
-        let mut subscription = cache.subscribe();
-        let t = token(cache.get("GET /users").await);
-        cache
-            .set(
-                "GET /users".into(),
-                entry(&["users"]),
-                Duration::from_secs(60),
-                t,
-            )
-            .await;
-        assert!(matches!(cache.get("GET /users").await, Lookup::Hit(_)));
+    fn fresh_path() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "toapi-cache-test-{}-{}.db",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
 
-        cache
-            .invalidate(vec!["users".into()], Some("session".into()))
-            .await;
-        assert!(matches!(cache.get("GET /users").await, Lookup::Miss(_)));
-        let invalidation = subscription.recv().await.unwrap();
-        assert_eq!(invalidation.tags, vec!["users"]);
-        assert_eq!(invalidation.origin.as_deref(), Some("session"));
+    /// Runs the same tests against both caches.
+    macro_rules! cache_tests {
+        ($($test:ident: $make:expr,)*) => {$(
+            mod $test {
+                use super::*;
+
+                #[tokio::test]
+                async fn stores_and_invalidates() {
+                    let cache = $make;
+                    let mut subscription = cache.subscribe();
+                    let t = token(cache.get("GET /users").await);
+                    cache
+                        .set("GET /users".into(), entry(&["users"]), Duration::from_secs(60), t)
+                        .await;
+                    let Lookup::Hit(hit) = cache.get("GET /users").await else {
+                        panic!("expected a hit");
+                    };
+                    assert_eq!(hit.body, Bytes::from_static(b"[]"));
+                    assert_eq!(hit.tags, vec!["users"]);
+
+                    cache
+                        .invalidate(vec!["users".into()], Some("session".into()))
+                        .await;
+                    assert!(matches!(cache.get("GET /users").await, Lookup::Miss(_)));
+                    let invalidation = subscription.recv().await.unwrap();
+                    assert_eq!(invalidation.tags, vec!["users"]);
+                    assert_eq!(invalidation.origin.as_deref(), Some("session"));
+                }
+
+                #[tokio::test]
+                async fn keeps_entries_of_other_tags() {
+                    let cache = $make;
+                    let t = token(cache.get("a").await);
+                    cache.set("a".into(), entry(&["x", "y"]), Duration::from_secs(60), t).await;
+                    cache.set("b".into(), entry(&["z"]), Duration::from_secs(60), t).await;
+                    cache.invalidate(vec!["y".into()], None).await;
+                    assert!(matches!(cache.get("a").await, Lookup::Miss(_)));
+                    assert!(matches!(cache.get("b").await, Lookup::Hit(_)));
+                }
+
+                #[tokio::test]
+                async fn skips_responses_older_than_an_invalidation() {
+                    let cache = $make;
+                    let t = token(cache.get("GET /users").await);
+                    // the handler runs, then a mutation invalidates the tag
+                    cache.invalidate(vec!["users".into()], None).await;
+                    cache
+                        .set("GET /users".into(), entry(&["users"]), Duration::from_secs(60), t)
+                        .await;
+                    assert!(matches!(cache.get("GET /users").await, Lookup::Miss(_)));
+
+                    // responses for other tags are stored
+                    cache
+                        .set("GET /posts".into(), entry(&["posts"]), Duration::from_secs(60), t)
+                        .await;
+                    assert!(matches!(cache.get("GET /posts").await, Lookup::Hit(_)));
+                }
+
+                #[tokio::test]
+                async fn expires_entries() {
+                    let cache = $make;
+                    let t = token(cache.get("GET /users").await);
+                    cache
+                        .set("GET /users".into(), entry(&[]), Duration::from_millis(50), t)
+                        .await;
+                    assert!(matches!(cache.get("GET /users").await, Lookup::Hit(_)));
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    assert!(matches!(cache.get("GET /users").await, Lookup::Miss(_)));
+                }
+
+                #[tokio::test]
+                async fn forgets_old_invalidations() {
+                    let cache = $make;
+                    cache.0.set_prune_interval(Duration::ZERO);
+                    let old = token(cache.get("GET /users").await);
+                    cache.invalidate(vec!["user:1".into()], None).await;
+                    cache.invalidate(vec!["user:2".into()], None).await;
+                    // the first pruning remembers the generation, the second
+                    // forgets the tags invalidated before it
+                    cache.invalidate(vec!["user:3".into()], None).await;
+                    assert!(cache.0.remembered_invalidations().await < 3);
+
+                    // a lookup from before the forgotten invalidations isn't
+                    // stored, even for tags it can no longer check
+                    cache
+                        .set("GET /users/1".into(), entry(&["user:1"]), Duration::from_secs(60), old)
+                        .await;
+                    assert!(matches!(cache.get("GET /users/1").await, Lookup::Miss(_)));
+
+                    // a fresh lookup is
+                    let fresh = token(cache.get("GET /users/1").await);
+                    cache
+                        .set("GET /users/1".into(), entry(&["user:1"]), Duration::from_secs(60), fresh)
+                        .await;
+                    assert!(matches!(cache.get("GET /users/1").await, Lookup::Hit(_)));
+                }
+            }
+        )*};
+    }
+
+    cache_tests! {
+        in_memory: InMemoryCache::new(),
+        filesystem: FilesystemCache::new(fresh_path()),
     }
 
     #[tokio::test]
-    async fn skips_responses_older_than_an_invalidation() {
-        let cache = InMemoryCache::new();
-        let t = token(cache.get("GET /users").await);
-        // the handler runs, then a mutation invalidates the tag
-        cache.invalidate(vec!["users".into()], None).await;
-        cache
-            .set(
-                "GET /users".into(),
-                entry(&["users"]),
-                Duration::from_secs(60),
-                t,
-            )
-            .await;
-        assert!(matches!(cache.get("GET /users").await, Lookup::Miss(_)));
-
-        // responses for other tags are stored
-        cache
-            .set(
-                "GET /posts".into(),
-                entry(&["posts"]),
-                Duration::from_secs(60),
-                t,
-            )
-            .await;
-        assert!(matches!(cache.get("GET /posts").await, Lookup::Hit(_)));
-    }
-
-    #[tokio::test]
-    async fn expires_entries() {
-        let cache = InMemoryCache::new();
-        let t = token(cache.get("GET /users").await);
-        cache
-            .set(
-                "GET /users".into(),
-                entry(&[]),
-                Duration::from_millis(20),
-                t,
-            )
-            .await;
-        assert!(matches!(cache.get("GET /users").await, Lookup::Hit(_)));
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        assert!(matches!(cache.get("GET /users").await, Lookup::Miss(_)));
-    }
-
-    #[tokio::test]
-    async fn forgets_old_invalidations() {
-        let mut cache = InMemoryCache::new();
-        cache.prune_interval = Duration::ZERO;
-        let old = token(cache.get("GET /users").await);
-        cache.invalidate(vec!["user:1".into()], None).await;
-        cache.invalidate(vec!["user:2".into()], None).await;
-        // the first pruning remembers the generation, the second forgets
-        // the tags invalidated before it
-        cache.invalidate(vec!["user:3".into()], None).await;
-        assert!(cache.invalidated_at.len() < 3);
-
-        // a lookup from before the forgotten invalidations isn't stored,
-        // even for tags it can no longer check
-        cache
-            .set(
-                "GET /users/1".into(),
-                entry(&["user:1"]),
-                Duration::from_secs(60),
-                old,
-            )
-            .await;
-        assert!(matches!(cache.get("GET /users/1").await, Lookup::Miss(_)));
-
-        // a fresh lookup is
-        let fresh = token(cache.get("GET /users/1").await);
-        cache
-            .set(
-                "GET /users/1".into(),
-                entry(&["user:1"]),
-                Duration::from_secs(60),
-                fresh,
-            )
-            .await;
-        assert!(matches!(cache.get("GET /users/1").await, Lookup::Hit(_)));
+    async fn filesystem_cache_survives_restarts() {
+        let path =
+            std::env::temp_dir().join(format!("toapi-cache-restart-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let cache = FilesystemCache::new(&path);
+            let t = token(cache.get("k").await);
+            cache
+                .set("k".into(), entry(&["t"]), Duration::from_secs(60), t)
+                .await;
+        }
+        let cache = FilesystemCache::new(&path);
+        assert!(matches!(cache.get("k").await, Lookup::Hit(_)));
+        // the invalidation generation is persistent too
+        cache.invalidate(vec!["t".into()], None).await;
+        assert!(matches!(cache.get("k").await, Lookup::Miss(t) if t > 0));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 }

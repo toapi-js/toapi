@@ -24,7 +24,7 @@ same as in the TypeScript packages.
 |---|---|
 | `toapi-core` | Wire constants, the route naming scheme and the server `Cache` trait, shared by everything else |
 | `toapi-server` | `Api` builder on axum, `Cached`/`Invalidates` responses, invalidation stream, OpenAPI |
-| `toapi-cache` | Server `Cache` implementations: `InMemoryCache` |
+| `toapi-cache` | Server `Cache` implementations: `InMemoryCache`, `FilesystemCache` (both SQLite via sqlx) |
 | `toapi-codegen` | OpenAPI → path tree, call builders and request types; used by `generate!` and build scripts |
 | `toapi-client` | `Client` with tag cache, `watch()` streams and the invalidation stream listener; re-exports `generate!` |
 | `toapi-macros` | `generate!`: runs `toapi-codegen` at compile time |
@@ -104,7 +104,7 @@ server:
   the response goes out, then sends the tags to the invalidation streams. A
   response computed while its tags were invalidated isn't stored.
 - `PubSub`, the default, caches nothing and only passes invalidations on.
-  `toapi_cache::InMemoryCache` caches within one process;
+  `toapi_cache::InMemoryCache` (SQLite in memory) caches within one process and `FilesystemCache` (SQLite file) survives restarts;
   `.cache(Arc::new(..))` sets it. Other caches (Redis, Postgres) implement
   the `Cache` trait from `toapi-core`.
 - Tags can be invalidated imperatively: in a handler through the
